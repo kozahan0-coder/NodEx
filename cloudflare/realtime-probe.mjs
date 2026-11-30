@@ -1,13 +1,24 @@
 import {createRealtime} from './realtime.mjs';
-// Explicit owner-only diagnostic, does not establish any WebRTC connection.
-// Do not call on startup, from public requests, or from ordinary clients.
+// Owner-only diagnostic. Never expose exception messages, IDs, SDP or secrets.
 export async function probeRealtime(env,{fetcher=fetch,now=Date.now}={}){
- const provider=createRealtime(env,{fetcher,now});
- const {sessionId}=await provider.newSession();
- const state=await provider.inspectSession(sessionId);
- if(state.tracks.length||state.dataChannelCount)throw Error('Fresh SFU session unexpectedly contains resources');
- const turn=await provider.turnCredentials();
- const username=turn.iceServers[0].username;
- await provider.revokeTurn(username);
- return {sfuSessionCreated:true,sfuSessionInspected:true,turnIssued:true,turnRevoked:true,mediaConnected:false};
+ let stage='configuration';
+ const checks={sfuSessionCreated:false,sfuSessionInspected:false,turnIssued:false,turnRevoked:false,mediaConnected:false};
+ try{
+  const provider=createRealtime(env,{fetcher,now});
+  stage='sfu-create';
+  const {sessionId}=await provider.newSession();checks.sfuSessionCreated=true;
+  stage='sfu-inspect';
+  const state=await provider.inspectSession(sessionId);
+  if(state.tracks.length||state.dataChannelCount)throw Error('Unexpected resources');
+  checks.sfuSessionInspected=true;
+  stage='turn-issue';
+  const turn=await provider.turnCredentials();checks.turnIssued=true;
+  stage='turn-revoke';
+  await provider.revokeTurn(turn.iceServers[0].username);checks.turnRevoked=true;
+  return checks;
+ }catch(cause){
+  const e=Error('Realtime diagnostic failed');
+  e.diagnostic={stage,providerStatus:Number.isInteger(cause?.providerStatus)&&cause.providerStatus>=100&&cause.providerStatus<=599?cause.providerStatus:null,...checks};
+  throw e;
+ }
 }

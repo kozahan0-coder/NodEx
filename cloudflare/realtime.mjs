@@ -37,11 +37,13 @@ export function createRealtime(env,{fetcher=fetch,now=Date.now}={}){
  const turn=id(env.REALTIME_TURN_KEY_ID),turnSecret=token(env.REALTIME_TURN_API_TOKEN);
  async function request(route,method,secret,body,{noContent=false}={}){
   // No caller-controlled hostname, redirects, or raw provider error logging.
+  let status=null;
   try{
    const res=await fetcher(BASE+route,{method,redirect:'error',cache:'no-store',headers:{Authorization:'Bearer '+secret,'Content-Type':'application/json'},signal:AbortSignal.timeout(10000),...(body===undefined?{}:{body:JSON.stringify(body)})});
+   status=res.status;
    if(noContent){if(res.status!==204)throw Error('Revocation not confirmed');return {revoked:true};}
    return await boundedJson(res);
-  }catch{throw Error('Realtime operation failed; do not automatically retry uncertain mutations');}
+  }catch{const e=Error('Realtime operation failed; do not automatically retry uncertain mutations');e.providerStatus=Number.isInteger(status)&&status>=100&&status<=599?status:null;throw e;}
  }
  const sessionPath=s=>'/apps/'+app+'/sessions/'+id(s);
  const sfu=(route,method,body)=>request('/apps/'+app+route,method,appSecret,body);

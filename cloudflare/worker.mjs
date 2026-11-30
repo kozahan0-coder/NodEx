@@ -65,7 +65,8 @@ export class KozzyState extends DurableObject {
   if(req.method==='POST'&&p.pathname==='/api/v4/operator/realtime-probe'){
    if(this.env.REALTIME_PROBE_ENABLED!=='1'||!equal(req.headers.get('x-kozzy-operator-code'),this.env.INSTANCE_ACCESS_CODE))return reject();
    try{
-    const period=new Date().toISOString().slice(0,10);
+    // One bounded revised diagnostic attempt per UTC day, distinct from the older opaque probe. No automatic retry.
+    const period=new Date().toISOString().slice(0,10)+':diagnostic-v2';
     const admitted=this.ctx.storage.transactionSync(()=>{
      const sql=this.ctx.storage.sql;
      sql.exec('CREATE TABLE IF NOT EXISTS realtime_probe_attempt (period TEXT PRIMARY KEY) STRICT');
@@ -74,7 +75,7 @@ export class KozzyState extends DurableObject {
     });
     if(!admitted)return reject(429);
     return json({ok:true,...await probeRealtime(this.env)});
-   }catch{return json({ok:false,error:'Realtime provider check failed; inspect dashboard before retrying'},502);}
+   }catch(e){return json({ok:false,error:'Realtime provider check failed; inspect before retrying',...(e?.diagnostic?{diagnostic:e.diagnostic}:{})},502);}
   }
   if(req.method!=='POST'||p.pathname!=='/api/v4/commands')return reject();
   if(!/^application\/json(?:;|$)/i.test(req.headers.get('content-type')||''))return reject(415);

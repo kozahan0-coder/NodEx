@@ -15,3 +15,16 @@ test('operator probe creates no media or SDP, revokes TURN and exposes no provid
  assert.deepEqual(result,{sfuSessionCreated:true,sfuSessionInspected:true,turnIssued:true,turnRevoked:true,mediaConnected:false});
  assert.equal(calls.length,4);assert.ok(!JSON.stringify(result).includes('fake_session'));
 });
+
+test('diagnostic identifies provider stage and numeric status without exposing response or credentials',async()=>{
+ const secret='secret-body-should-never-appear';
+ await assert.rejects(probeRealtime(env,{fetcher:async()=>new Response(secret,{status:401})}),e=>{
+  assert.deepEqual(e.diagnostic,{stage:'sfu-create',providerStatus:401,sfuSessionCreated:false,sfuSessionInspected:false,turnIssued:false,turnRevoked:false,mediaConnected:false});
+  assert.ok(!JSON.stringify(e).includes(secret));return true;
+ });
+ await assert.rejects(probeRealtime({...env,REALTIME_TURN_KEY_ID:''},{fetcher:async()=>assert.fail('invalid config must not reach network')}),e=>e.diagnostic.stage==='configuration');
+});
+test('malformed successful SFU inspection is distinguished from credential failure',async()=>{
+ const json=v=>new Response(JSON.stringify(v),{headers:{'content-type':'application/json'}});
+ await assert.rejects(probeRealtime(env,{fetcher:async url=>url.endsWith('/sessions/new')?json({sessionId:'fake_session'}):json({unexpected:'format'})}),e=>e.diagnostic.stage==='sfu-inspect'&&e.diagnostic.sfuSessionCreated===true&&e.diagnostic.turnIssued===false);
+});
