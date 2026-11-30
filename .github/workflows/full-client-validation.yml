@@ -7,6 +7,8 @@ on:
       - 'ci/full-client-smoke.cjs'
       - 'ci/overlay/**'
       - 'ci/apply-bootstrap.py'
+      - 'ci/apply-mls-state.py'
+      - 'ci/experimental/**'
       - 'kozzychat-v5.0.0-beta.8-validation.zip'
 permissions:
   contents: read
@@ -32,6 +34,9 @@ jobs:
               z.extractall('source')
           PY
           python ci/apply-bootstrap.py
+          python ci/apply-mls-state.py
+          cd source/kozzychat-v5.0.0-beta.8
+          node --test test/mls.test.js
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
