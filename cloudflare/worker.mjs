@@ -5,11 +5,15 @@ import {createMediaController} from './media-controller.mjs';
 import {fixtureProvider} from './fixture-provider.mjs';
 import {createBudget} from './budget.mjs';
 import {createMediaJournal} from './media-journal.mjs';
+import {createRealtime} from './realtime.mjs';
+import {reconcileKnownResources} from './media-recovery.mjs';
 import {probeRealtime} from './realtime-probe.mjs';
 
 const headers={'content-type':'application/json; charset=utf-8','cache-control':'no-store','x-content-type-options':'nosniff','referrer-policy':'no-referrer'};
 const json=(body,status=200)=>new Response(JSON.stringify(body),{status,headers});
 const reject=(status=404)=>json({ok:false,error:'Not available'},status);
+// No live media by default. Separate explicit operator activation and billing acknowledgment.
+const liveMediaEnabled=env=>env.STAGING_ENABLED==='1'&&env.REALTIME_MEDIA_ENABLED==='1'&&env.REALTIME_COST_ACCEPTED==='1';
 function equal(a,b){
  if(typeof a!=='string'||typeof b!=='string'||b.length<32||a.length!==b.length)return false;
  const aa=Buffer.from(a),bb=Buffer.from(b);
@@ -39,20 +43,42 @@ export class KozzyState extends DurableObject {
    sql.exec('INSERT OR IGNORE INTO kozzy_protocol VALUES (1)');
   });
   this.repository=new Repository({storage:this.ctx.storage,auditRetentionHours:24});
-  // Never instantiate the real Realtime provider or return usable ICE credentials.
   this.budget=createBudget(this.ctx.storage);
   const schedule=async at=>{const current=await this.ctx.storage.getAlarm();if(current===null||at<current)await this.ctx.storage.setAlarm(at);};
-  const fixtureMedia=localFixture?createMediaController(this.repository,fixtureProvider(),{budget:this.budget,journal:createMediaJournal(this.ctx.storage),schedule}):null;
-  this.fixtureMedia=fixtureMedia;
-  this.commands=makeCommands(this.repository,{fixtureMedia,localFixtureDiagnostics:this.env.LOCAL_FIXTURE_DIAGNOSTICS==='1',instanceAccessCode:this.env.INSTANCE_ACCESS_CODE,maxDevices:32,maxGroups:8,maxGroupMembers:8,maxRoomsPerGroup:8,maxRoomEvents:5000,maxEventBytes:524288});
+  const localRealtime=localFixture&&this.env.LOCAL_REALTIME_FIXTURE==='1';
+  const live= !localFixture&&liveMediaEnabled(this.env);
+  let fixtureMedia=null,realtimeMedia=null;
+  if(localFixture||live){
+   try{
+    const provider=localFixture?fixtureProvider():createRealtime(this.env);
+    const journal=createMediaJournal(this.ctx.storage);
+    this.mediaJournal=journal;this.mediaProvider=provider;this.liveMedia=live;
+    const opts={budget:this.budget,journal,schedule};
+    if(live||localRealtime)realtimeMedia=createMediaController(this.repository,provider,{...opts,actionPrefix:'media.realtime.',requireDescriptors:true});
+    else fixtureMedia=createMediaController(this.repository,provider,opts);
+    if(live&&journal.blocked())this.recoveryPending=true;
+   }catch{ /* keep chat available, media fails closed */ }
+  }
+  this.fixtureMedia=fixtureMedia;this.realtimeMedia=realtimeMedia;
+  this.commands=makeCommands(this.repository,{fixtureMedia,realtimeMedia,localFixtureDiagnostics:this.env.LOCAL_FIXTURE_DIAGNOSTICS==='1',instanceAccessCode:this.env.INSTANCE_ACCESS_CODE,maxDevices:32,maxGroups:8,maxGroupMembers:8,maxRoomsPerGroup:8,maxRoomEvents:5000,maxEventBytes:524288});
  }
  async alarm(){
-  // Local fake provider only. Production never creates media alarms.
-  if(this.env.LOCAL_FIXTURE_DIAGNOSTICS!=='1'||this.env.LOCAL_MEDIA_FIXTURE!=='1')return;
-  this.init(true);
-  await this.fixtureMedia?.sweep();
-  const at=this.fixtureMedia?.nextDeadline();
-  if(at!=null)await this.ctx.storage.setAlarm(Math.max(Date.now()+1,at));
+  const local=this.env.LOCAL_FIXTURE_DIAGNOSTICS==='1'&&this.env.LOCAL_MEDIA_FIXTURE==='1';
+  // If deployment or kill switch disabled live media, still attempt known cleanup.
+  if(!local&&!liveMediaEnabled(this.env)){
+   const exists=this.ctx.storage.sql.exec("SELECT name FROM sqlite_master WHERE type='table' AND name='media_session_journal'").toArray().length;
+   if(!exists)return;
+   const journal=createMediaJournal(this.ctx.storage);
+   if(journal.records().length)try{await reconcileKnownResources(journal,createRealtime(this.env));}catch{}
+   return;
+  }
+  this.init(local);
+  if(this.recoveryPending){this.recoveryPending=false;try{await reconcileKnownResources(this.mediaJournal,this.mediaProvider);}catch{}}
+  const controller=this.realtimeMedia??this.fixtureMedia;
+  try{await controller?.sweep();}finally{
+   const at=controller?.nextDeadline();
+   if(at!=null)await this.ctx.storage.setAlarm(Math.max(Date.now()+1,at));
+  }
  }
  async fetch(req){
   if(!allowed(req,this.env))return reject();
@@ -90,8 +116,10 @@ export class KozzyState extends DurableObject {
   try{
    const command=await readBounded(req);
    const localFixture=this.env.LOCAL_FIXTURE_DIAGNOSTICS==='1'&&this.env.LOCAL_MEDIA_FIXTURE==='1'&&p.hostname==='127.0.0.1';
-   if(command.action?.startsWith('media.fixture.')&&!localFixture)return reject(403);
+   if(command.action?.startsWith('media.fixture.')&&(!localFixture||this.env.LOCAL_REALTIME_FIXTURE==='1'))return reject(403);
+   if(command.action?.startsWith('media.realtime.')&&!(localFixture&&this.env.LOCAL_REALTIME_FIXTURE==='1')&&!liveMediaEnabled(this.env))return reject(403);
    try{this.init(localFixture);}catch(e){if(this.env.LOCAL_FIXTURE_DIAGNOSTICS==='1')console.error('fixture-init',e.name,String(e.message).slice(0,240));return reject(503);}
+   if(this.recoveryPending){this.recoveryPending=false;try{await reconcileKnownResources(this.mediaJournal,this.mediaProvider);}catch{}}
    try{this.budget.consumeCommand();}catch(e){return reject(e.code==='MEDIA_BUDGET'?429:503);}
    const result=await this.commands(command,Date.now());
    return json(result.body,result.status);

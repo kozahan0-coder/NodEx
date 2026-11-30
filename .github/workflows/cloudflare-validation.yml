@@ -37,7 +37,7 @@ jobs:
           python ci/apply-mls-state.py
           python cloudflare/prepare.py
           node --check cloudflare/generated/commands.cjs
-          node --test cloudflare/realtime.test.mjs cloudflare/media-controller.test.mjs cloudflare/frame-crypto.test.mjs cloudflare/frame-mls.test.mjs cloudflare/budget.test.mjs cloudflare/media-journal.test.mjs cloudflare/realtime-probe.test.mjs cloudflare/realtime-client.test.mjs cloudflare/media-descriptor.test.mjs
+          node --test cloudflare/realtime.test.mjs cloudflare/media-controller.test.mjs cloudflare/frame-crypto.test.mjs cloudflare/frame-mls.test.mjs cloudflare/budget.test.mjs cloudflare/media-journal.test.mjs cloudflare/realtime-probe.test.mjs cloudflare/realtime-client.test.mjs cloudflare/media-descriptor.test.mjs cloudflare/media-recovery.test.mjs
           node --test ci/experimental/group-info-regression.test.cjs
           node --test cloudflare/stage-transport.test.cjs cloudflare/quality-policy.test.mjs cloudflare/launch-gate.test.mjs cloudflare/stage-config.test.cjs
           python cloudflare/prepare-stage-client.py
@@ -70,7 +70,7 @@ jobs:
           PID=""
           cleanup(){ if [[ -n "$PID" ]]; then kill -- -"$PID" 2>/dev/null || true; wait "$PID" 2>/dev/null || true; fi; rm -f cloudflare/.dev.vars; rm -rf "$T"; }
           trap cleanup EXIT
-          printf 'STAGING_TOKEN=%s\nINSTANCE_ACCESS_CODE=%s\nSTAGING_ENABLED=1\nLOCAL_FIXTURE_DIAGNOSTICS=1\nLOCAL_MEDIA_FIXTURE=1\n' "$KOZZY_STAGE_TOKEN" "$KOZZY_STAGE_CODE" > cloudflare/.dev.vars
+          printf 'STAGING_TOKEN=%s\nINSTANCE_ACCESS_CODE=%s\nSTAGING_ENABLED=1\nLOCAL_FIXTURE_DIAGNOSTICS=1\nLOCAL_MEDIA_FIXTURE=1\nLOCAL_REALTIME_FIXTURE=1\n' "$KOZZY_STAGE_TOKEN" "$KOZZY_STAGE_CODE" > cloudflare/.dev.vars
           start(){
             (cd cloudflare && exec setsid ./node_modules/.bin/wrangler dev --config wrangler.local.jsonc --local --ip 127.0.0.1 --port 18787 --persist-to "$T/storage") >"$T/workerd.log" 2>&1 &
             PID=$!

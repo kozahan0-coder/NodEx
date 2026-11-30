@@ -10,12 +10,12 @@ assert not out.exists()
 for name in ('canonical-json.js','security.js','protocol.js','metadata.js'):
     shutil.copyfile(root/'lib'/name,out/'lib'/name)
 shutil.copyfile(root/'public/group-info-state.js',out/'lib/group-info-state.js')
-# Only the private mock media commands are recognized in this build.
+# Real and fixture command namespaces remain separately authorized.
 protocol=(out/'lib/protocol.js').read_text(encoding='utf8')
 anchor='const ACTIONS = Object.freeze({'
 assert protocol.count(anchor)==1
 actions=['open','renew','publish','ready','list','subscribe','answer','close']
-protocol=protocol.replace(anchor,anchor+'\n'+''.join("  MEDIA_FIXTURE_"+a.upper()+": 'media.fixture."+a+"',\n" for a in actions))
+protocol=protocol.replace(anchor,anchor+'\n'+''.join("  MEDIA_FIXTURE_"+a.upper()+": 'media.fixture."+a+"',\n" for a in actions)+''.join("  MEDIA_REALTIME_"+a.upper()+": 'media.realtime."+a+"',\n" for a in actions))
 (out/'lib/protocol.js').write_text(protocol,encoding='utf8')
 repo=(root/'lib/repository.js').read_text(encoding='utf8')
 def replace(s,a,b):
@@ -90,13 +90,15 @@ suffix="""
       const current=repository.getDevice(command.deviceId);
       if(current?.revokedAt || (command.action!==ACTIONS.DEVICE_REGISTER&&!current))throw new AuthorizationError('Cihaz kayıtlı değil veya iptal edilmiş.');
       repository.claimNonce(command.deviceId,command.requestId,command.issuedAt,now,MAX_CLOCK_SKEW_MS+60000);
-      if(command.action.startsWith('media.fixture.')){
-        if(!config.fixtureMedia)throw new AuthorizationError('Media fixture unavailable.');
-        const result=await config.fixtureMedia.dispatch(command.deviceId,command.action,command.body);
+      if(command.action.startsWith('media.fixture.')||command.action.startsWith('media.realtime.')){
+        const controller=command.action.startsWith('media.fixture.')?config.fixtureMedia:config.realtimeMedia;
+        if(!controller)throw new AuthorizationError('Media unavailable.');
+        const result=await controller.dispatch(command.deviceId,command.action,command.body);
         return {status:200,body:{ok:true,result}};
       }
       const result=dispatch(command,now);
-      if(config.fixtureMedia)await config.fixtureMedia.sweep();
+      // Chat mutations must remain committed even if provider cleanup fails.
+      for(const controller of [config.fixtureMedia,config.realtimeMedia])if(controller)try{await controller.sweep();}catch{}
       return {status:200,body:{ok:true,result}};
     }catch(error){
       const [status,code]=errorResponse(error);

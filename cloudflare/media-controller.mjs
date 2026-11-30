@@ -58,10 +58,12 @@ export function createMediaController(repository,provider,{now=Date.now,random=(
   if(failed)throw Error('Media cleanup unconfirmed');
  }
  async function sweep(){
+  let failed=false;
   for(const s of [...sessions.values()]){
    if(!sessions.has(s.id))continue;
-   try{authorized(s);}catch{await retire(s);}
+   try{authorized(s);}catch{try{await retire(s);}catch{failed=true;}}
   }
+  if(failed)throw Error('Media cleanup unconfirmed');
  }
  async function mutation(s,fn){
   try{
@@ -81,7 +83,7 @@ export function createMediaController(repository,provider,{now=Date.now,random=(
   }
  }
  function view(s){return {mediaId:s.id,roomId:s.binding.roomId,epoch:s.binding.epoch,groupInfoHash:s.binding.hash,leaseExpiresAt:s.deadline,phase:s.phase};}
- function lease(s){s.deadline=Math.min(now()+LEASE,s.turnDeadline);}
+ function lease(s){s.deadline=Math.min(now()+LEASE,s.turnDeadline,s.hardDeadline??Infinity);}
  async function dispatch(deviceId,action,b){
   await sweep();
   if(typeof action!=='string'||!action.startsWith(actionPrefix))denied();
@@ -91,7 +93,7 @@ export function createMediaController(repository,provider,{now=Date.now,random=(
    if(blocked)conflict();
    const v=binding(deviceId,b);
    if([...sessions.values()].some(s=>s.deviceId===deviceId)||sessions.size>=MAX_SESSIONS||[...sessions.values()].filter(s=>s.binding.roomId===v.roomId).length>=MAX_ROOM)conflict();
-   const s={id:'med_'+random(),deviceId,binding:v,phase:'NEW',deadline:now()+LEASE,turnDeadline:Infinity,mids:new Set(),tracks:[],pulled:new Set()};
+   const s={id:'med_'+random(),deviceId,binding:v,phase:'NEW',deadline:now()+LEASE,turnDeadline:Infinity,hardDeadline:actionPrefix==='media.realtime.'?now()+120000:Infinity,mids:new Set(),tracks:[],pulled:new Set()};
    if(sessions.has(s.id))conflict();
    // Reserve before any provider operation. No refund, including uncertain failures.
    const reservation=budget?.reserve({transport:1});
@@ -132,6 +134,7 @@ export function createMediaController(repository,provider,{now=Date.now,random=(
     kinds.add(t.kind);mids.add(t.mid);
     return {kind:t.kind,mid:t.mid,trackName:'trk_'+random(),...(t.descriptor===undefined?{}:{descriptor:t.descriptor})};
    });
+   if(actionPrefix==='media.realtime.')budget.reserve({kinds:local.map(t=>t.kind)});
    return mutation(s,async()=>{
     for(const t of local)s.mids.add(t.mid);
     journal?.begin(s);

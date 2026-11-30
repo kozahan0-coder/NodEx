@@ -35,9 +35,9 @@ async function main(){
   const r=await call(stored.replayed);assert.equal(r.status,409);
   const events=await send(stored.alice,A.ROOM_EVENT_READ,{roomId:stored.roomId,afterSequence:0,limit:20});
   assert.ok(events.some(e=>e.payload===stored.payload));
-  const newSession=await send(stored.alice,'media.fixture.open',stored.binding);
+  const newSession=await send(stored.alice,'media.realtime.open',stored.binding);
   assert.equal(newSession.budget.reservedBytes,stored.reserved+12000000);
-  await send(stored.alice,'media.fixture.close',{roomId:stored.roomId,mediaId:newSession.mediaId});
+  await send(stored.alice,'media.realtime.close',{roomId:stored.roomId,mediaId:newSession.mediaId});
   console.log('SQLite Durable Object restart: records, replay protection and quota reservations persisted');return;
  }
  const mod=await import(path.join(root,'public/vendor/hush_crypto.js'));const active=new Map();
@@ -69,25 +69,27 @@ async function main(){
  await send(bob,A.ROOM_EVENT_READ,{roomId,afterSequence:0,limit:20},403);
  // Only a mocked provider is enabled in local workerd. Real media remains disabled.
  const binding={roomId,epoch:0,groupInfoHash:hash(consensusBytes(raw,{groupId:mlsId,epoch:0}))};
- const open=await send(alice,'media.fixture.open',binding);
+ const open=await send(alice,'media.realtime.open',binding);
  assert.equal(open.phase,'NEW');assert.deepEqual(open.relay.iceServers,[]);
  assert.equal(open.budget.reservedBytes,12000000);assert.equal(open.budget.source,'application-reservations-not-provider-usage');
  const mb={roomId,mediaId:open.mediaId};
- await send(bob,'media.fixture.open',binding,403);
- const stolen=await call(signed(bob,'media.fixture.list',mb));assert.ok(stolen.status>=400);
- const pub=await send(alice,'media.fixture.publish',{...mb,offer:{type:'offer',sdp:'fixture only'},tracks:[{kind:'mic',mid:'0'}]});
+ await send(bob,'media.realtime.open',binding,403);
+ const stolen=await call(signed(bob,'media.realtime.list',mb));assert.ok(stolen.status>=400);
+ const noDescriptor=await call(signed(alice,'media.realtime.publish',{...mb,offer:{type:'offer',sdp:'fixture only'},tracks:[{kind:'mic',mid:'0'}]}));assert.ok(noDescriptor.status>=400);
+ const pub=await send(alice,'media.realtime.publish',{...mb,offer:{type:'offer',sdp:'fixture only'},tracks:[{kind:'mic',mid:'0',descriptor:'test-encrypted-envelope'}]});
  assert.equal(pub.phase,'APPLY_ANSWER');
- assert.equal((await send(alice,'media.fixture.ready',mb)).phase,'READY');
- assert.deepEqual(await send(alice,'media.fixture.list',mb),[]);
- const renew=await send(alice,'media.fixture.renew',{...mb,epoch:0,groupInfoHash:binding.groupInfoHash});
+ assert.equal((await send(alice,'media.realtime.ready',mb)).phase,'READY');
+ assert.deepEqual(await send(alice,'media.realtime.list',mb),[]);
+ const renew=await send(alice,'media.realtime.renew',{...mb,epoch:0,groupInfoHash:binding.groupInfoHash});
  assert.equal(renew.phase,'READY');
- assert.equal((await send(alice,'media.fixture.close',mb)).closed,true);
- assert.ok((await call(signed(alice,'media.fixture.renew',{...mb,epoch:0,groupInfoHash:binding.groupInfoHash}))).status>=400);
+ assert.equal((await send(alice,'media.realtime.close',mb)).closed,true);
+ assert.ok((await call(signed(alice,'media.realtime.renew',{...mb,epoch:0,groupInfoHash:binding.groupInfoHash}))).status>=400);
  console.log('Signed mock media: ownership, room/epoch authorization, negotiation, renewal and close passed');
- // Media remains explicitly unavailable, no hidden plaintext fallback.
+ // Fixture namespace is isolated; public capabilities still disable real media.
+ await send(alice,'media.fixture.open',binding,403);
  await send(alice,A.ROOM_LIVEKIT_TOKEN,{roomId},422);
  const replayed=signed(alice,A.GROUP_LIST,{});assert.equal((await call(replayed)).status,200);
- fs.writeFileSync(stateFile,JSON.stringify({alice:{id:alice.id,privateKey:alice.privateKey},groupId,roomId,payload,replayed,binding,reserved:open.budget.reservedBytes}),{mode:0o600,flag:'wx'});
+ fs.writeFileSync(stateFile,JSON.stringify({alice:{id:alice.id,privateKey:alice.privateKey},groupId,roomId,payload,replayed,binding,reserved:open.budget.reservedBytes+9000000}),{mode:0o600,flag:'wx'});
  console.log('Cloudflare local workerd: signed registration, replay, real MLS group and ciphertext, enrollment, room isolation, media deny passed');
 }
 main().catch(e=>{console.error('Local Worker integration failed:',e.message);process.exitCode=1;});
