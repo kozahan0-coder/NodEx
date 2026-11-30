@@ -26,7 +26,7 @@ function parseInvite(raw,now=Date.now()){
  const origin=parseConfig(u.origin).origin;
  if(u.protocol!=='https:'||u.username||u.password||u.search||u.pathname!=='/')throw Error('Invalid invitation origin');
  const hash=u.hash;
- if(/^#enroll=[A-Za-z0-9_-]{43}$/.test(hash))return {origin,hash,kind:'enrollment'};
+ if(/^#(?:enroll|quick)=[A-Za-z0-9_-]{43}$/.test(hash))return {origin,hash,kind:hash.startsWith('#quick=')?'quick':'enrollment'};
  const m=/^#invite=([A-Za-z0-9_-]{1,3500})$/.exec(hash);
  if(!m)throw Error('Invalid invitation fragment');
  const bytes=Buffer.from(m[1],'base64url');
