@@ -51,6 +51,9 @@ jobs:
           npm ci --no-audit --no-fund
           npm audit --audit-level=high
           ./node_modules/.bin/wrangler deploy --config wrangler.local.jsonc --dry-run --outdir "$RUNNER_TEMP/kozzy-worker-bundle"
+      - name: Actual workerd provider transport compatibility and redirect regression
+        working-directory: cloudflare
+        run: node realtime-workerd-smoke.mjs
       - name: Real local workerd and persistent SQLite Durable Object
         shell: bash
         env:

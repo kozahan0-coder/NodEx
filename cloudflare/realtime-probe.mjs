@@ -1,6 +1,6 @@
 import {createRealtime} from './realtime.mjs';
 // Owner-only diagnostic. Never expose exception messages, IDs, SDP or secrets.
-export async function probeRealtime(env,{fetcher=fetch,now=Date.now}={}){
+export async function probeRealtime(env,{fetcher=(...args)=>globalThis.fetch(...args),now=Date.now}={}){
  let stage='configuration';
  const checks={sfuSessionCreated:false,sfuSessionInspected:false,turnIssued:false,turnRevoked:false,mediaConnected:false};
  try{

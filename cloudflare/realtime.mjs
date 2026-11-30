@@ -32,15 +32,17 @@ async function boundedJson(res){
  if(!data||typeof data!=='object'||Array.isArray(data)||data.errorCode||data.errorDescription||data.success===false)throw Error('Realtime rejected request');
  return data;
 }
-export function createRealtime(env,{fetcher=fetch,now=Date.now}={}){
+export function createRealtime(env,{fetcher=(...args)=>globalThis.fetch(...args),now=Date.now}={}){
  const app=id(env.REALTIME_SFU_APP_ID),appSecret=token(env.REALTIME_SFU_APP_SECRET);
  const turn=id(env.REALTIME_TURN_KEY_ID),turnSecret=token(env.REALTIME_TURN_API_TOKEN);
  async function request(route,method,secret,body,{noContent=false}={}){
   // No caller-controlled hostname, redirects, or raw provider error logging.
   let status=null;
   try{
-   const res=await fetcher(BASE+route,{method,redirect:'error',cache:'no-store',headers:{Authorization:'Bearer '+secret,'Content-Type':'application/json'},signal:AbortSignal.timeout(10000),...(body===undefined?{}:{body:JSON.stringify(body)})});
+   const res=await fetcher(BASE+route,{method,redirect:'manual',cache:'no-store',headers:{Authorization:'Bearer '+secret,'Content-Type':'application/json'},signal:AbortSignal.timeout(10000),...(body===undefined?{}:{body:JSON.stringify(body)})});
    status=res.status;
+   // Workers compatibility dates before 2026-12-22 do not support redirect:error by default. Never follow a redirect or forward bearer credentials.
+   if(status>=300&&status<400){await res.body?.cancel();throw Error('Unexpected provider redirect');}
    if(noContent){if(res.status!==204)throw Error('Revocation not confirmed');return {revoked:true};}
    return await boundedJson(res);
   }catch{const e=Error('Realtime operation failed; do not automatically retry uncertain mutations');e.providerStatus=Number.isInteger(status)&&status>=100&&status<=599?status:null;throw e;}

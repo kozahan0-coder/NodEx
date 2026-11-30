@@ -10,7 +10,7 @@ test('provider uses fixed origin, explicit methods, short lived TURN, and strips
  const p=createRealtime(env,{now:()=>1000000,fetcher:async(url,options)=>{
   const body=options.body?JSON.parse(options.body):null;
   calls.push({url,method:options.method,body,auth:options.headers.Authorization});
-  assert.equal(new URL(url).origin,'https://rtc.live.cloudflare.com');assert.equal(options.redirect,'error');
+  assert.equal(new URL(url).origin,'https://rtc.live.cloudflare.com');assert.equal(options.redirect,'manual');
   if(url.endsWith('/sessions/new'))return json({sessionId:'s1'});
   if(url.endsWith('/credentials/generate-ice-servers'))return json({iceServers:[{urls:['stun:stun.cloudflare.com:3478']},{urls:['turns:turn.cloudflare.com:443?transport=tcp'],username:'u'.repeat(64),credential:'c'.repeat(64)}]});
   if(url.endsWith('/tracks/new')&&body.tracks[0].location==='local')return json({sessionDescription:answer,tracks:[{mid:'0',trackName:'mic'}]});
@@ -55,4 +55,13 @@ test('inspect exact session and revoke TURN credentials with confirmed 204; no r
  assert.equal(calls[0].method,'GET');assert.equal(calls[1].method,'POST');assert.equal(calls[1].auth,'Bearer '+env.REALTIME_TURN_API_TOKEN);
  await assert.rejects(p.revokeTurn('../bad'));assert.equal(calls.length,2);
  const failure=createRealtime(env,{fetcher:async()=>json({ok:true})});await assert.rejects(failure.revokeTurn('u'.repeat(64)));
+});
+
+test('manual redirect is rejected without following or forwarding bearer credentials',async()=>{
+ let calls=0;
+ const p=createRealtime(env,{fetcher:async(url,init)=>{
+  calls++;assert.equal(init.redirect,'manual');
+  return new Response(null,{status:302,headers:{location:'https://attacker.invalid/'}});
+ }});
+ await assert.rejects(p.newSession(),e=>e.providerStatus===302);assert.equal(calls,1);
 });
