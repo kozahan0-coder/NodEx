@@ -5,6 +5,7 @@ import {createMediaController} from './media-controller.mjs';
 import {fixtureProvider} from './fixture-provider.mjs';
 import {createBudget} from './budget.mjs';
 import {createMediaJournal} from './media-journal.mjs';
+import {probeRealtime} from './realtime-probe.mjs';
 
 const headers={'content-type':'application/json; charset=utf-8','cache-control':'no-store','x-content-type-options':'nosniff','referrer-policy':'no-referrer'};
 const json=(body,status=200)=>new Response(JSON.stringify(body),{status,headers});
@@ -59,6 +60,22 @@ export class KozzyState extends DurableObject {
   if(p.search||p.hash)return reject();
   if(req.method==='GET'&&p.pathname==='/healthz')return json({ok:true,mode:'private-staging',mediaActive:false});
   if(req.method==='GET'&&p.pathname==='/api/v4/capabilities')return json({ok:true,mode:'private-staging',backend:'cloudflare-durable-object',protocolVersion:4,groupInfoConsensusVersion:1,metadataPolicyVersion:1,mlsActive:true,failClosed:true,registrationGate:true,mediaActive:false,pollingMode:'bounded-short-poll'});
+  // Separately enabled, owner-only, one diagnostic attempt per UTC day. No
+  // SDP, media packets, secret disclosure, or persistent activation of media.
+  if(req.method==='POST'&&p.pathname==='/api/v4/operator/realtime-probe'){
+   if(this.env.REALTIME_PROBE_ENABLED!=='1'||!equal(req.headers.get('x-kozzy-operator-code'),this.env.INSTANCE_ACCESS_CODE))return reject();
+   try{
+    const period=new Date().toISOString().slice(0,10);
+    const admitted=this.ctx.storage.transactionSync(()=>{
+     const sql=this.ctx.storage.sql;
+     sql.exec('CREATE TABLE IF NOT EXISTS realtime_probe_attempt (period TEXT PRIMARY KEY) STRICT');
+     if(sql.exec('SELECT period FROM realtime_probe_attempt WHERE period=?',period).toArray().length)return false;
+     sql.exec('INSERT INTO realtime_probe_attempt VALUES (?)',period);return true;
+    });
+    if(!admitted)return reject(429);
+    return json({ok:true,...await probeRealtime(this.env)});
+   }catch{return json({ok:false,error:'Realtime provider check failed; inspect dashboard before retrying'},502);}
+  }
   if(req.method!=='POST'||p.pathname!=='/api/v4/commands')return reject();
   if(!/^application\/json(?:;|$)/i.test(req.headers.get('content-type')||''))return reject(415);
   // Bounded stage-only rate limit. In-memory counters may reset on eviction,

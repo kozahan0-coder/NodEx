@@ -44,7 +44,12 @@ export function createMediaController(repository,provider,{now=Date.now,random=(
   let failed=false;
   try{
    if(uncertain)journal?.uncertain(s);else journal?.begin(s);
-   if(s.providerId&&s.mids.size)await provider.forceClose(s.providerId,[...s.mids]);
+   // Close known SFU tracks and revoke TURN independently, even if one fails.
+   const results=await Promise.allSettled([
+    ...(s.providerId&&s.mids.size?[Promise.resolve().then(()=>provider.forceClose(s.providerId,[...s.mids]))]:[]),
+    ...(s.turnUsername?[Promise.resolve().then(()=>provider.revokeTurn(s.turnUsername)).then(r=>{if(r?.revoked!==true)throw Error('TURN revoke not confirmed');})]:[])
+   ]);
+   if(results.some(r=>r.status!=='fulfilled'))throw Error('Provider cleanup unconfirmed');
    if(!uncertain)journal?.closed(s);
   }catch{failed=true;blocked=true;journal?.uncertain(s);}
   for(const p of dependents){try{await retire(p);}catch{failed=true;}}
@@ -91,9 +96,13 @@ export function createMediaController(repository,provider,{now=Date.now,random=(
     const created=await provider.newSession();s.providerId=created.sessionId;journal?.begin(s);
     authorized(s);
     const turn=await provider.turnCredentials();
+    s.turnUsername=turn.iceServers?.[0]?.username??turn.fixtureRevocationId;
+    if(typeof s.turnUsername!=='string'||! /^[A-Za-z0-9_-]{16,256}$/.test(s.turnUsername))throw Error('Missing revocable TURN credential');
+    journal?.begin(s);
     if(turn.iceTransportPolicy!=='relay'||turn.provider!=='cloudflare'||!Number.isSafeInteger(turn.expiresAt))denied();
     s.turnDeadline=turn.expiresAt*1000-30000;lease(s);authorized(s);
-    return {...view(s),relay:turn,...(reservation?{budget:reservation}:{})};
+    const {fixtureRevocationId,...relay}=turn;
+    return {...view(s),relay,...(reservation?{budget:reservation}:{})};
    });
   }
   if(action==='media.fixture.close'){
@@ -138,7 +147,7 @@ export function createMediaController(repository,provider,{now=Date.now,random=(
   }
   if(action==='media.fixture.subscribe'){
    exact(b,['roomId','mediaId','publications']);
-   if(s.phase!=='READY'||!Array.isArray(b.publications)||!b.publications.length||b.publications.length>21||new Set(b.publications).size!==b.publications.length||b.publications.some(x=>s.pulled.has(x)))conflict();
+   if(!['NEW','READY'].includes(s.phase)||!Array.isArray(b.publications)||!b.publications.length||b.publications.length>21||new Set(b.publications).size!==b.publications.length||b.publications.some(x=>s.pulled.has(x)))conflict();
    const available=new Map(visible(s).flatMap(p=>p.tracks.map(t=>[t.publicationId,{sessionId:p.providerId,trackName:t.trackName,source:p,publicationId:t.publicationId,kind:t.kind}])));
    const list=b.publications.map(x=>{if(!available.has(x))denied();return available.get(x);});
    const reservation=budget?.reserve({kinds:list.map(t=>t.kind)});

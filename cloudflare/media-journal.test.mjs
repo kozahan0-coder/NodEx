@@ -17,3 +17,7 @@ test('restart during provider mutation preserves identifiers and blocks admissio
 test('unknown outcome cannot be cleared by normal closure or restart',()=>{
  const f=setup();try{const j=f.make(),s=session();j.uncertain(s);j.closed(s);assert.equal(j.records()[0].state,'uncertain');assert.equal(f.make().blocked(),true);}finally{f.db.close();}
 });
+
+test('TURN username retained across uncertain cleanup and restart, no credential stored',()=>{
+ const f=setup();try{const j=f.make(),s={...session(),turnUsername:'u'.repeat(64)};j.begin(s);j.uncertain(s);j.closed(s);assert.equal(f.make().records()[0].turn_username,s.turnUsername);}finally{f.db.close();}
+});

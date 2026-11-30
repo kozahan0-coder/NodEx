@@ -35,10 +35,12 @@ async function boundedJson(res){
 export function createRealtime(env,{fetcher=fetch,now=Date.now}={}){
  const app=id(env.REALTIME_SFU_APP_ID),appSecret=token(env.REALTIME_SFU_APP_SECRET);
  const turn=id(env.REALTIME_TURN_KEY_ID),turnSecret=token(env.REALTIME_TURN_API_TOKEN);
- async function request(route,method,secret,body){
+ async function request(route,method,secret,body,{noContent=false}={}){
   // No caller-controlled hostname, redirects, or raw provider error logging.
   try{
-   return await boundedJson(await fetcher(BASE+route,{method,redirect:'error',cache:'no-store',headers:{Authorization:'Bearer '+secret,'Content-Type':'application/json'},signal:AbortSignal.timeout(10000),...(body===undefined?{}:{body:JSON.stringify(body)})}));
+   const res=await fetcher(BASE+route,{method,redirect:'error',cache:'no-store',headers:{Authorization:'Bearer '+secret,'Content-Type':'application/json'},signal:AbortSignal.timeout(10000),...(body===undefined?{}:{body:JSON.stringify(body)})});
+   if(noContent){if(res.status!==204)throw Error('Revocation not confirmed');return {revoked:true};}
+   return await boundedJson(res);
   }catch{throw Error('Realtime operation failed; do not automatically retry uncertain mutations');}
  }
  const sessionPath=s=>'/apps/'+app+'/sessions/'+id(s);
@@ -49,6 +51,20 @@ export function createRealtime(env,{fetcher=fetch,now=Date.now}={}){
  }
  function batch(a,limit){if(!Array.isArray(a)||!a.length||a.length>limit)throw Error('Invalid track batch');return a;}
  return Object.freeze({
+  async inspectSession(s){
+   const r=await request(sessionPath(s),'GET',appSecret);
+   if(!Array.isArray(r.tracks)||r.tracks.length>64||!Array.isArray(r.dataChannels)||r.dataChannels.length>64)throw Error('Invalid inspection response');
+   const tracks=r.tracks.map(t=>{
+    if(!t||!['local','remote'].includes(t.location)||!['active','inactive'].includes(t.status))throw Error('Unknown track state');
+    return {mid:mid(t.mid),status:t.status,location:t.location,trackName:id(t.trackName),...(t.location==='remote'?{sessionId:id(t.sessionId)}:{})};
+   });
+   if(new Set(tracks.map(t=>t.mid)).size!==tracks.length)throw Error('Duplicate inspected track');
+   return {tracks,dataChannelCount:r.dataChannels.length};
+  },
+  async revokeTurn(username){
+   if(typeof username!=='string'||!/^[A-Za-z0-9_-]{16,256}$/.test(username))throw Error('Invalid TURN username');
+   return request('/turn/keys/'+turn+'/credentials/'+encodeURIComponent(username)+'/revoke','POST',turnSecret,undefined,{noContent:true});
+  },
   async newSession(){const r=await sfu('/sessions/new','POST');return {sessionId:id(r.sessionId)};},
   async publish(s,offer,tracks){
    const tr=batch(tracks,3).map(t=>({location:'local',mid:mid(t.mid),trackName:id(t.trackName)}));
@@ -82,7 +98,7 @@ export function createRealtime(env,{fetcher=fetch,now=Date.now}={}){
    const entries=r.iceServers.filter(x=>x&&typeof x.username==='string'&&typeof x.credential==='string');
    if(entries.length!==1)throw Error('Invalid TURN credentials');
    const e=entries[0];
-   if(!Array.isArray(e.urls)||!e.urls.length||!e.urls.every(x=>TURN_URLS.has(x))||e.username.length<16||e.username.length>256||e.credential.length<16||e.credential.length>256)throw Error('Unexpected TURN endpoint or credential');
+   if(!Array.isArray(e.urls)||!e.urls.length||!e.urls.every(x=>TURN_URLS.has(x))||! /^[A-Za-z0-9_-]{16,256}$/.test(e.username)||e.credential.length<16||e.credential.length>256)throw Error('Unexpected TURN endpoint or credential');
    // Discard STUN-only entries. Never return the long-lived key or secret.
    return {provider:'cloudflare',expiresAt:issuedAt+ttl,iceTransportPolicy:'relay',iceServers:[{urls:[...new Set(e.urls)],username:e.username,credential:e.credential}]};
   }

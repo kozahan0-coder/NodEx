@@ -81,3 +81,21 @@ test('closing a publisher retires subscribed peers and closes their known tracks
 test('persistent journal admission gate prevents any provider request',async()=>{
  const f=setup(null,{blocked:()=>true});await assert.rejects(f.open(A));assert.deepEqual(f.provider.events,[]);
 });
+
+test('listen-only subscriber starts from NEW without a microphone or fake publication',async()=>{
+ const f=setup(),a=await f.open(A),b=await f.open(B);await f.publish(A,a);
+ const list=await f.send(B,'list',f.payload(b));assert.equal(list.length,1);
+ await f.send(B,'subscribe',f.payload(b,{publications:[list[0].publicationId]}));
+ await f.send(B,'answer',f.payload(b,{answer:{type:'answer',sdp:'fixture'}}));
+ await f.send(B,'ready',f.payload(b));
+ assert.equal(f.provider.events.filter(e=>e[0]==='publish').length,1);
+ await f.send(B,'close',f.payload(b));
+ assert.equal(f.provider.events.filter(e=>e[0]==='revoke-turn').length,1);
+});
+test('TURN is revoked even when SFU closure fails and admissions remain blocked',async()=>{
+ const f=setup(),a=await f.open(A);await f.publish(A,a);f.provider.forceClose=async()=>{throw Error('uncertain');};
+ await assert.rejects(f.send(A,'close',f.payload(a)),/cleanup unconfirmed/);
+ assert.equal(f.provider.events.filter(e=>e[0]==='revoke-turn').length,1);
+ assert.equal(f.c.stats().blocked,true);
+ await assert.rejects(f.open(B));
+});

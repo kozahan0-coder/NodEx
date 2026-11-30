@@ -43,3 +43,16 @@ test('rejects partial errors, unexpected remote resources, wrong TURN hostname a
  await assert.rejects(withReply({sessionId:'s1',extra:'x'.repeat(600000)}).newSession());
  await assert.rejects(withReply({errorDescription:env.REALTIME_SFU_APP_SECRET},500).newSession(),e=>!e.message.includes(env.REALTIME_SFU_APP_SECRET));
 });
+
+test('inspect exact session and revoke TURN credentials with confirmed 204; no retry or arbitrary URL',async()=>{
+ const calls=[];
+ const p=createRealtime(env,{fetcher:async(url,options)=>{calls.push({url,method:options.method,auth:options.headers.Authorization});
+  if(url.endsWith('/revoke'))return new Response(null,{status:204});
+  return json({tracks:[{mid:'0',location:'local',status:'inactive',trackName:'mic'}],dataChannels:[]});
+ }});
+ assert.deepEqual(await p.inspectSession('s1'),{tracks:[{mid:'0',status:'inactive',location:'local',trackName:'mic'}],dataChannelCount:0});
+ assert.deepEqual(await p.revokeTurn('u'.repeat(64)),{revoked:true});
+ assert.equal(calls[0].method,'GET');assert.equal(calls[1].method,'POST');assert.equal(calls[1].auth,'Bearer '+env.REALTIME_TURN_API_TOKEN);
+ await assert.rejects(p.revokeTurn('../bad'));assert.equal(calls.length,2);
+ const failure=createRealtime(env,{fetcher:async()=>json({ok:true})});await assert.rejects(failure.revokeTurn('u'.repeat(64)));
+});
