@@ -1,17 +1,31 @@
-name: KozzyChat ARM64 pilot readiness
+name: KozzyChat multi-architecture pilot readiness
 on:
   workflow_dispatch:
   push:
     paths:
       - '.github/workflows/arm64-pilot.yml'
+      - 'deploy/pilot-prepare.py'
 permissions:
   contents: read
 concurrency:
   group: arm64-pilot
   cancel-in-progress: true
 jobs:
-  arm64:
-    runs-on: ubuntu-24.04-arm
+  pilot:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+            machine: aarch64
+          - runner: ubuntu-24.04
+            arch: amd64
+            machine: x86_64
+    runs-on: ${{ matrix.runner }}
+    env:
+      TARGET_ARCH: ${{ matrix.arch }}
+      TARGET_MACHINE: ${{ matrix.machine }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
@@ -39,27 +53,28 @@ jobs:
           node --test test/mls.test.js
           cd ../..
           node --test ci/experimental/group-info-regression.test.cjs
-      - name: Native ARM64 production image build and audit
+          if [ -f deploy/pilot-prepare.py ]; then python deploy/pilot-prepare.py --self-test --source source/kozzychat-v5.0.0-beta.8; fi
+      - name: Native pilot image build and audit
         working-directory: source/kozzychat-v5.0.0-beta.8
         run: |
           set -euo pipefail
-          test "$(uname -m)" = aarch64
+          test "$(uname -m)" = "$TARGET_MACHINE"
           npm audit fix --package-lock-only --ignore-scripts --omit=dev --audit-level=high --no-fund
           npm audit --package-lock-only --omit=dev --audit-level=high
-          docker build --platform linux/arm64 --tag kozzy-pilot-ci .
-          docker pull --platform linux/arm64 livekit/livekit-server:v1.13.2
-          docker pull --platform linux/arm64 caddy:2.11.4-alpine
+          docker build --platform linux/$TARGET_ARCH --tag kozzy-pilot-ci .
+          docker pull --platform linux/$TARGET_ARCH livekit/livekit-server:v1.13.2
+          docker pull --platform linux/$TARGET_ARCH caddy:2.11.4-alpine
           for image in kozzy-pilot-ci livekit/livekit-server:v1.13.2 caddy:2.11.4-alpine; do
-            test "$(docker image inspect "$image" --format '{{.Architecture}}')" = arm64
+            test "$(docker image inspect "$image" --format '{{.Architecture}}')" = "$TARGET_ARCH"
           done
-          docker run --rm --entrypoint node kozzy-pilot-ci -e 'if(process.arch!=="arm64")process.exit(1); const {DatabaseSync}=require("node:sqlite"); const db=new DatabaseSync(":memory:"); db.exec("CREATE TABLE probe(i INTEGER); INSERT INTO probe VALUES (1)"); if(db.prepare("SELECT i FROM probe").get().i!==1)process.exit(1); console.log("ARM64 Node/SQLite PASS")'
-      - name: ARM64 app, SFU and reverse proxy readiness
+          docker run --rm -e TARGET_ARCH --entrypoint node kozzy-pilot-ci -e 'if(process.arch!==({amd64:"x64",arm64:"arm64"}[process.env.TARGET_ARCH]))process.exit(1); const {DatabaseSync}=require("node:sqlite"); const db=new DatabaseSync(":memory:"); db.exec("CREATE TABLE probe(i INTEGER); INSERT INTO probe VALUES (1)"); if(db.prepare("SELECT i FROM probe").get().i!==1)process.exit(1); console.log("Native Node/SQLite PASS")'
+      - name: App, SFU and reverse proxy readiness
         shell: bash
         run: |
           set -euo pipefail
           T="$(mktemp -d)"
           chmod 700 "$T"
-          trap 'docker rm -f arm-app arm-caddy arm-livekit >/dev/null 2>&1 || true; docker network rm arm-kozzy >/dev/null 2>&1 || true; rm -rf "$T"' EXIT
+          trap 'docker rm -f arm-app arm-caddy arm-livekit >/dev/null 2>&1 || true; docker network rm arm-kozzy >/dev/null 2>&1 || true; docker volume rm arm-kozzy-data >/dev/null 2>&1 || true; rm -rf "$T"' EXIT
           export LIVEKIT_API_KEY="ci_$(openssl rand -hex 12)"
           export LIVEKIT_API_SECRET="$(openssl rand -hex 32)"
           export INSTANCE_ACCESS_CODE="$(openssl rand -hex 24)"
@@ -88,8 +103,9 @@ jobs:
           }
           EOF
           docker network create arm-kozzy
+          docker volume create arm-kozzy-data
           docker run -d --name arm-livekit --network arm-kozzy -v "$T/livekit.yaml:/etc/livekit.yaml:ro" livekit/livekit-server:v1.13.2 --config /etc/livekit.yaml
-          docker run -d --name arm-app --network arm-kozzy --read-only --tmpfs /tmp --tmpfs /app/data:uid=100:gid=101,mode=1777 \
+          docker run -d --name arm-app --network arm-kozzy --read-only --tmpfs /tmp --mount type=volume,source=arm-kozzy-data,target=/app/data \
             -e LIVEKIT_API_KEY -e LIVEKIT_API_SECRET -e INSTANCE_ACCESS_CODE -e TURN_SHARED_SECRET \
             -e LIVEKIT_INTERNAL_URL=http://arm-livekit:7880 -e PUBLIC_LIVEKIT_URL=wss://arm-ci.invalid/livekit \
             -e MEDIA_TRANSPORT_POLICY=relay-only -e 'TURN_URLS=turn:arm-ci.invalid:3478?transport=udp' \
@@ -101,14 +117,14 @@ jobs:
             sleep 1
           done
           curl -fsS http://127.0.0.1:18080/readyz > "$T/ready.json"
-          node -e 'const r=require(process.argv[1]); if(r.ok!==true||!r.checks.database||!r.checks.livekit||!r.checks.accessGate)process.exit(1); console.log("ARM64 app + SQLite + SFU + proxy readiness PASS")' "$T/ready.json"
+          node -e 'const r=require(process.argv[1]); if(r.ok!==true||!r.checks.database||!r.checks.livekit||!r.checks.accessGate)process.exit(1); console.log("Native app + SQLite + SFU + proxy readiness PASS")' "$T/ready.json"
           curl -fsS http://127.0.0.1:18080/api/v4/capabilities > "$T/caps.json"
-          node -e 'const r=require(process.argv[1]); if(r.mediaTransportPolicy!=="relay-only"||r.groupInfoConsensusVersion!==1)process.exit(1); console.log("ARM64 relay-only capability and experimental consensus advertised")' "$T/caps.json"
+          node -e 'const r=require(process.argv[1]); if(r.mediaTransportPolicy!=="relay-only"||r.groupInfoConsensusVersion!==1)process.exit(1); console.log("Native relay-only capability and experimental consensus advertised")' "$T/caps.json"
           echo "This is a local readiness gate, not a TURN connectivity, production TLS, or deployment approval."
-      - name: Native ARM64 TURN executable check
+      - name: Native TURN executable check
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends coturn
           test "$(dpkg --print-architecture)" = arm64
-          file /usr/bin/turnserver | grep -i 'ARM aarch64'
+          if [ "$TARGET_ARCH" = arm64 ]; then file /usr/bin/turnserver | grep -i 'ARM aarch64'; else file /usr/bin/turnserver | grep -i 'x86-64'; fi
           echo "Native TURN binary available; public relay networking remains untested."
