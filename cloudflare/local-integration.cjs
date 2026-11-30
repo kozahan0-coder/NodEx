@@ -44,8 +44,8 @@ async function main(){
  const regCmd=signed(alice,A.DEVICE_REGISTER,reg(alice,{instanceAccessCode:code}));
  assert.equal((await call(regCmd,false)).status,404);
  const bad={...regCmd,body:{...regCmd.body,instanceAccessCode:'tampered'}};
- assert.equal((await call(bad)).status,403);
- assert.equal((await call(regCmd)).status,200);
+ const badResult=await call(bad);assert.equal(badResult.status,403,'bad signature: '+JSON.stringify(badResult.data));
+ const goodResult=await call(regCmd);assert.equal(goodResult.status,200,'registration: '+JSON.stringify(goodResult.data));
  assert.equal((await call(regCmd)).status,409);
  await send(alice,A.GROUP_CREATE,{groupId});
  const mlsId=crypto.createHash('sha256').update('kozzychat-v4-room:'+roomId).digest().subarray(0,16);

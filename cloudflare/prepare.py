@@ -64,6 +64,7 @@ suffix="""
       return {status:200,body:{ok:true,result:dispatch(command,now)}};
     }catch(error){
       const [status,code]=errorResponse(error);
+      if(config.localFixtureDiagnostics) console.error('fixture-command',error.name,String(error.message).slice(0,240));
       // Do not leak SQL text, stack traces, payloads or identity metadata.
       return {status,body:{ok:false,code,error:'Komut reddedildi.'}};
     }

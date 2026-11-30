@@ -64,7 +64,7 @@ jobs:
           PID=""
           cleanup(){ if [[ -n "$PID" ]]; then kill -- -"$PID" 2>/dev/null || true; wait "$PID" 2>/dev/null || true; fi; rm -f cloudflare/.dev.vars; rm -rf "$T"; }
           trap cleanup EXIT
-          printf 'STAGING_TOKEN=%s\nINSTANCE_ACCESS_CODE=%s\nSTAGING_ENABLED=1\n' "$KOZZY_STAGE_TOKEN" "$KOZZY_STAGE_CODE" > cloudflare/.dev.vars
+          printf 'STAGING_TOKEN=%s\nINSTANCE_ACCESS_CODE=%s\nSTAGING_ENABLED=1\nLOCAL_FIXTURE_DIAGNOSTICS=1\n' "$KOZZY_STAGE_TOKEN" "$KOZZY_STAGE_CODE" > cloudflare/.dev.vars
           start(){
             (cd cloudflare && exec setsid ./node_modules/.bin/wrangler dev --local --ip 127.0.0.1 --port 18787 --persist-to "$T/storage") >"$T/workerd.log" 2>&1 &
             PID=$!
@@ -76,10 +76,10 @@ jobs:
             echo "Local Worker failed readiness"; tail -40 "$T/workerd.log"; return 1
           }
           start
-          node cloudflare/local-integration.cjs
+          node cloudflare/local-integration.cjs || { tail -50 "$T/workerd.log"; exit 1; }
           kill -- -"$PID"; wait "$PID" || true; PID=""
           start
-          node cloudflare/local-integration.cjs restart
+          node cloudflare/local-integration.cjs restart || { tail -50 "$T/workerd.log"; exit 1; }
           echo "No Cloudflare account, live SFU/TURN traffic, or paid resources used."
       - name: Preserve dependency lock for reproducibility
         if: always()
