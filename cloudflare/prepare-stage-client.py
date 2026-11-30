@@ -52,7 +52,7 @@ s=s.replace(anchor,anchor+"""
       const identity=await ensureIdentity();
       const binding=params.binding;
       const info=await mlsExportGroupInfo(binding.roomId);
-      if(Number(info.epoch)!==binding.epoch||await hashBase64url(base64urlToBytes(info.groupInfoBytes))!==binding.groupInfoHash)throw new Error('MLS binding mismatch');
+      if(Number(info.epoch)!==binding.epoch||await hashBase64url(globalThis.KozzyGroupInfoState.consensusBytes(base64urlToBytes(info.groupInfoBytes)))!==binding.groupInfoHash)throw new Error('MLS binding mismatch');
       const frame=await mlsExportFrameKey(binding.roomId);
       if(Number(frame.epoch)!==binding.epoch)throw new Error('MLS epoch changed');
       const frameKey=base64urlToBytes(frame.frameKeyBytes);

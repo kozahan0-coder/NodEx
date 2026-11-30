@@ -11,14 +11,17 @@ async function connectCloudflareMedia(){
   await verifyRoomCryptoState(room,{force:true});
   const snap=MediaSession.snapshot(state.roomStatus,room.id,state.identity.deviceId);
   const binding={roomId:room.id,epoch:Number(room.currentEpoch),groupInfoHash:room.groupInfoHash};
+  const activeDevices=()=>state.roomStatus.members.filter(m=>m.state==='ACTIVE'&&!m.revoked).map(m=>m.deviceId).sort();
+  const devices=Object.freeze(activeDevices());
   const assertBinding=()=>{
    if(state.capabilities?.mediaActive!==true||state.selectedRoom?.id!==binding.roomId||state.roomStatus?.room?.groupInfoHash!==binding.groupInfoHash)throw Error('Medya oda durumu değişti');
    MediaSession.assertSame(snap,MediaSession.snapshot(state.roomStatus,binding.roomId,state.identity.deviceId));
+   if(JSON.stringify(activeDevices())!==JSON.stringify(devices))throw Error('Medya cihaz üyeliği değişti');
   };
   openModal({title:'Güvenli sesli görüşme',html:'<div class="stack"><label><input type="checkbox" name="microphone" checked> Mikrofon hazırla (başlangıçta kapalı)</label><label><input type="checkbox" name="screen"> Ekran paylaş</label><label><input type="checkbox" name="systemAudio"> Paylaşılabilir sistem sesi</label><p>Mikrofon ve ekran seçimi bu görüşme için geçerlidir. Kamera kapalı. Medya TURN üzerinden taşınır.</p></div>',submit:'Katıl',onSubmit:async form=>{
    assertBinding();
    if(state.cfMedia)throw Error('Görüşme zaten açık');
-   const controller=createMediaUi({rpc,command:api,binding,deviceId:state.identity.deviceId,activeDeviceIds:()=>snap.members,assertBinding,
+   const controller=createMediaUi({rpc,command:api,binding,deviceId:state.identity.deviceId,activeDeviceIds:()=>devices,assertBinding,
     onTrack:({track,kind,deviceId})=>{
      const tile=document.createElement('div');tile.className='media-tile';
      const name=document.createElement('strong');name.textContent=deviceId.slice(0,12)+' · '+kind;tile.append(name);
