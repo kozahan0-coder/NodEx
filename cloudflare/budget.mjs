@@ -2,6 +2,7 @@
 // Decimal GB and UTC calendar months; never refund ambiguous operations.
 // Use only with fixture media until provider-side enforcement is verified.
 const GB=1_000_000_000;
+const PILOT_DAILY_ADMISSIONS=4;
 export const POLICY=Object.freeze({warning:700*GB,voiceOnly:800*GB,stop:900*GB,dailyCommands:20000,horizonMs:360000,transportBytes:12_000_000,audioBytes:9_000_000,videoBytes:360_000_000});
 const month=t=>new Date(t).toISOString().slice(0,7);
 const day=t=>new Date(t).toISOString().slice(0,10);
@@ -16,6 +17,7 @@ export function createBudget(storage,{now=Date.now,policy=POLICY}={}){
  storage.transactionSync(()=>{
   query('CREATE TABLE IF NOT EXISTS media_budget_month (period TEXT PRIMARY KEY, transport INTEGER NOT NULL CHECK(transport>=0), audio INTEGER NOT NULL CHECK(audio>=0), video INTEGER NOT NULL CHECK(video>=0)) STRICT');
   query('CREATE TABLE IF NOT EXISTS media_budget_day (period TEXT PRIMARY KEY, commands INTEGER NOT NULL CHECK(commands>=0)) STRICT');
+  query('CREATE TABLE IF NOT EXISTS media_pilot_day (period TEXT PRIMARY KEY, admissions INTEGER NOT NULL CHECK(admissions>=0)) STRICT');
   query('CREATE TABLE IF NOT EXISTS media_budget_clock (id INTEGER PRIMARY KEY CHECK(id=1), last_ms INTEGER NOT NULL) STRICT');
  });
  function clock(){
@@ -31,12 +33,14 @@ export function createBudget(storage,{now=Date.now,policy=POLICY}={}){
   return {period,reservedBytes:reserved,transportBytes:r.transport,audioBytes:r.audio,videoBytes:r.video,level,remainingBytes:Math.max(0,p.stop-reserved),limitBytes:p.stop,source:'application-reservations-not-provider-usage'};
  }
  function status(){return row(month(number(now())));}
- function reserve({transport=0,kinds=[]}={}){
+ function reserve({transport=0,kinds=[],pilot=false}={}){
   if((transport!==0&&transport!==1)||!Array.isArray(kinds)||kinds.length>21||(!transport&&!kinds.length)||kinds.some(k=>!['mic','system-audio','screen'].includes(k)))throw Error('Invalid media reservation');
+  if(typeof pilot!=='boolean'||(pilot&&transport!==1))throw Error('Invalid pilot reservation');
   const nVideo=kinds.filter(k=>k==='screen').length;
   const v=number(nVideo*p.videoBytes),a=number((kinds.length-nVideo)*p.audioBytes),t=number(transport*p.transportBytes);
   return storage.transactionSync(()=>{
    const at=clock();
+   if(pilot){const period=day(at),n=number(query('SELECT admissions FROM media_pilot_day WHERE period=?',period)[0]?.admissions??0);if(n>=PILOT_DAILY_ADMISSIONS)unavailable();query('INSERT INTO media_pilot_day VALUES (?,1) ON CONFLICT(period) DO UPDATE SET admissions=admissions+1',period);}
    // Conservatively charge the entire reservation in BOTH months when the
    // credential/negotiation horizon crosses a boundary. No free rollover.
    const periods=[...new Set([month(at),month(at+p.horizonMs)])];

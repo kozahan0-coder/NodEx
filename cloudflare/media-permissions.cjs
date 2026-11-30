@@ -7,7 +7,8 @@ function createMediaPermissions({stage,getWindow,dialog,desktopCapturer,platform
  const audioOnly=d=>Array.isArray(d?.mediaTypes)&&d.mediaTypes.length===1&&d.mediaTypes[0]==='audio';
  function check(wc,p,origin,d){
   if(!enabled()||!own(wc,d?.requestingUrl||origin)||d?.isMainFrame!==true)return false;
-  return p==='display-capture'||(p==='media'&&d.mediaType==='audio');
+  // A microphone check alone must not bypass the explicit request dialog.
+  return p==='display-capture';
  }
  function request(wc,p,done,d){
   if(!enabled()||!own(wc,d?.requestingUrl)||d?.isMainFrame!==true)return done(false);

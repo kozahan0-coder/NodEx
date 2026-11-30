@@ -47,3 +47,14 @@ test('daily command gate persists and rolls over UTC; backwards clock rejected',
   f.advance(-1000);assert.throws(()=>f.b.consumeCommand(),/backwards/);
  }finally{f.db.close();}
 });
+
+test('pilot admissions are capped at four per UTC day across restarts; regular commands unaffected',()=>{
+ const f=setup();try{
+  for(let i=0;i<4;i++)f.make().reserve({transport:1,pilot:true});
+  assert.throws(()=>f.make().reserve({transport:1,pilot:true}),/limit/);
+  assert.equal(f.b.status().transportBytes,4*POLICY.transportBytes);
+  assert.equal(f.b.consumeCommand().commands,1);
+  f.advance(86400000);f.make().reserve({transport:1,pilot:true});
+  assert.equal(f.b.status().transportBytes,5*POLICY.transportBytes);
+ }finally{f.db.close();}
+});

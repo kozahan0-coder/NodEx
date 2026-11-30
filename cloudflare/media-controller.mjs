@@ -96,7 +96,7 @@ export function createMediaController(repository,provider,{now=Date.now,random=(
    const s={id:'med_'+random(),deviceId,binding:v,phase:'NEW',deadline:now()+LEASE,turnDeadline:Infinity,hardDeadline:actionPrefix==='media.realtime.'?now()+120000:Infinity,mids:new Set(),tracks:[],pulled:new Set()};
    if(sessions.has(s.id))conflict();
    // Reserve before any provider operation. No refund, including uncertain failures.
-   const reservation=budget?.reserve({transport:1});
+   const reservation=budget?.reserve({transport:1,...(actionPrefix==='media.realtime.'?{pilot:true}:{})});
    sessions.set(s.id,s);
    return mutation(s,async()=>{
     const created=await provider.newSession();s.providerId=created.sessionId;journal?.begin(s);
