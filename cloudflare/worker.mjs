@@ -54,7 +54,7 @@ export class KozzyState extends DurableObject {
   try{
    const command=await readBounded(req);
    try{this.init();}catch(e){if(this.env.LOCAL_FIXTURE_DIAGNOSTICS==='1')console.error('fixture-init',e.name,String(e.message).slice(0,240));return reject(503);}
-   const result=this.commands(command,Date.now());
+   const result=await this.commands(command,Date.now());
    return json(result.body,result.status);
   }catch{return reject(400);}
  }
