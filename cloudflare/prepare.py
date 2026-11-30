@@ -10,6 +10,13 @@ assert not out.exists()
 for name in ('canonical-json.js','security.js','protocol.js','metadata.js'):
     shutil.copyfile(root/'lib'/name,out/'lib'/name)
 shutil.copyfile(root/'public/group-info-state.js',out/'lib/group-info-state.js')
+# Only the private mock media commands are recognized in this build.
+protocol=(out/'lib/protocol.js').read_text(encoding='utf8')
+anchor='const ACTIONS = Object.freeze({'
+assert protocol.count(anchor)==1
+actions=['open','renew','publish','ready','list','subscribe','answer','close']
+protocol=protocol.replace(anchor,anchor+'\n'+''.join("  MEDIA_FIXTURE_"+a.upper()+": 'media.fixture."+a+"',\n" for a in actions))
+(out/'lib/protocol.js').write_text(protocol,encoding='utf8')
 repo=(root/'lib/repository.js').read_text(encoding='utf8')
 def replace(s,a,b):
     assert s.count(a)==1, a
@@ -83,7 +90,14 @@ suffix="""
       const current=repository.getDevice(command.deviceId);
       if(current?.revokedAt || (command.action!==ACTIONS.DEVICE_REGISTER&&!current))throw new AuthorizationError('Cihaz kayıtlı değil veya iptal edilmiş.');
       repository.claimNonce(command.deviceId,command.requestId,command.issuedAt,now,MAX_CLOCK_SKEW_MS+60000);
-      return {status:200,body:{ok:true,result:dispatch(command,now)}};
+      if(command.action.startsWith('media.fixture.')){
+        if(!config.fixtureMedia)throw new AuthorizationError('Media fixture unavailable.');
+        const result=await config.fixtureMedia.dispatch(command.deviceId,command.action,command.body);
+        return {status:200,body:{ok:true,result}};
+      }
+      const result=dispatch(command,now);
+      if(config.fixtureMedia)await config.fixtureMedia.sweep();
+      return {status:200,body:{ok:true,result}};
     }catch(error){
       const [status,code]=errorResponse(error);
       if(config.localFixtureDiagnostics) console.error('fixture-command',error.name,String(error.message).slice(0,240));

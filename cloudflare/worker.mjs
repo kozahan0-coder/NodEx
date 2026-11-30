@@ -1,6 +1,8 @@
 import { DurableObject } from 'cloudflare:workers';
 import { makeCommands, Repository } from './generated/commands.cjs';
 import {timingSafeEqual,createHmac} from 'node:crypto';
+import {createMediaController} from './media-controller.mjs';
+import {fixtureProvider} from './fixture-provider.mjs';
 
 const headers={'content-type':'application/json; charset=utf-8','cache-control':'no-store','x-content-type-options':'nosniff','referrer-policy':'no-referrer'};
 const json=(body,status=200)=>new Response(JSON.stringify(body),{status,headers});
@@ -25,7 +27,7 @@ export class KozzyState extends DurableObject {
   super(ctx,env);this.ctx=ctx;this.env=env;this.commands=null;
   this.buckets=new Map();this.minute=-1;
  }
- init(){
+ init(localFixture){
   if(this.commands)return;
   // SQLite protocol marker, deliberately different from node:sqlite PRAGMA user_version.
   this.ctx.storage.transactionSync(()=>{
@@ -34,7 +36,9 @@ export class KozzyState extends DurableObject {
    sql.exec('INSERT OR IGNORE INTO kozzy_protocol VALUES (1)');
   });
   this.repository=new Repository({storage:this.ctx.storage,auditRetentionHours:24});
-  this.commands=makeCommands(this.repository,{localFixtureDiagnostics:this.env.LOCAL_FIXTURE_DIAGNOSTICS==='1',instanceAccessCode:this.env.INSTANCE_ACCESS_CODE,maxDevices:32,maxGroups:8,maxGroupMembers:8,maxRoomsPerGroup:8,maxRoomEvents:5000,maxEventBytes:524288});
+  // Never instantiate the real Realtime provider or return usable ICE credentials.
+  const fixtureMedia=localFixture?createMediaController(this.repository,fixtureProvider()):null;
+  this.commands=makeCommands(this.repository,{fixtureMedia,localFixtureDiagnostics:this.env.LOCAL_FIXTURE_DIAGNOSTICS==='1',instanceAccessCode:this.env.INSTANCE_ACCESS_CODE,maxDevices:32,maxGroups:8,maxGroupMembers:8,maxRoomsPerGroup:8,maxRoomEvents:5000,maxEventBytes:524288});
  }
  async fetch(req){
   if(!allowed(req,this.env))return reject();
@@ -53,7 +57,9 @@ export class KozzyState extends DurableObject {
   const n=(this.buckets.get(key)||0)+1;this.buckets.set(key,n);if(n>180)return reject(429);
   try{
    const command=await readBounded(req);
-   try{this.init();}catch(e){if(this.env.LOCAL_FIXTURE_DIAGNOSTICS==='1')console.error('fixture-init',e.name,String(e.message).slice(0,240));return reject(503);}
+   const localFixture=this.env.LOCAL_FIXTURE_DIAGNOSTICS==='1'&&this.env.LOCAL_MEDIA_FIXTURE==='1'&&p.hostname==='127.0.0.1';
+   if(command.action?.startsWith('media.fixture.')&&!localFixture)return reject(403);
+   try{this.init(localFixture);}catch(e){if(this.env.LOCAL_FIXTURE_DIAGNOSTICS==='1')console.error('fixture-init',e.name,String(e.message).slice(0,240));return reject(503);}
    const result=await this.commands(command,Date.now());
    return json(result.body,result.status);
   }catch{return reject(400);}

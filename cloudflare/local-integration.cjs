@@ -64,6 +64,22 @@ async function main(){
  await send(alice,A.INSTANCE_ENROLLMENT_CREATE,{enrollmentId:opaque('enroll'),tokenHash:hashInviteToken(secret),maxUses:1,expiresAt:Date.now()+600000});
  await send(bob,A.DEVICE_REGISTER,reg(bob,{instanceEnrollmentToken:secret}));
  await send(bob,A.ROOM_EVENT_READ,{roomId,afterSequence:0,limit:20},403);
+ // Only a mocked provider is enabled in local workerd. Real media remains disabled.
+ const binding={roomId,epoch:0,groupInfoHash:hash(consensusBytes(raw,{groupId:mlsId,epoch:0}))};
+ const open=await send(alice,'media.fixture.open',binding);
+ assert.equal(open.phase,'NEW');assert.deepEqual(open.relay.iceServers,[]);
+ const mb={roomId,mediaId:open.mediaId};
+ await send(bob,'media.fixture.open',binding,403);
+ const stolen=await call(signed(bob,'media.fixture.list',mb));assert.ok(stolen.status>=400);
+ const pub=await send(alice,'media.fixture.publish',{...mb,offer:{type:'offer',sdp:'fixture only'},tracks:[{kind:'mic',mid:'0'}]});
+ assert.equal(pub.phase,'APPLY_ANSWER');
+ assert.equal((await send(alice,'media.fixture.ready',mb)).phase,'READY');
+ assert.deepEqual(await send(alice,'media.fixture.list',mb),[]);
+ const renew=await send(alice,'media.fixture.renew',{...mb,epoch:0,groupInfoHash:binding.groupInfoHash});
+ assert.equal(renew.phase,'READY');
+ assert.equal((await send(alice,'media.fixture.close',mb)).closed,true);
+ assert.ok((await call(signed(alice,'media.fixture.renew',{...mb,epoch:0,groupInfoHash:binding.groupInfoHash}))).status>=400);
+ console.log('Signed mock media: ownership, room/epoch authorization, negotiation, renewal and close passed');
  // Media remains explicitly unavailable, no hidden plaintext fallback.
  await send(alice,A.ROOM_LIVEKIT_TOKEN,{roomId},422);
  const replayed=signed(alice,A.GROUP_LIST,{});assert.equal((await call(replayed)).status,200);
