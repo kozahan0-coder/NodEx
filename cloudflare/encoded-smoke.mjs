@@ -64,14 +64,15 @@ window.runEncodedSmoke=async function(fixture){
    if(m.frames>=10&&m.samples>0&&m.packets>=20&&m.recvVideo>=10&&m.recvAudio>=20&&m.sentVideo>=10&&m.sentAudio>=20)break;
    await delay(250);
   }
-  if(!m||m.frames<10||m.samples<=0||m.packets<20||m.recvVideo<10||m.recvAudio<20||m.sentVideo<10||m.sentAudio<20||m.width!==width||m.height!==height||fatal)throw Error('Encoded media did not decode: '+JSON.stringify({measurements:m,transforms:[...stats.values()]}));
+  if(!m||m.frames<10||m.samples<=0||m.packets<20||m.recvVideo<10||m.recvAudio<20||m.sentVideo<10||m.sentAudio<20||(!seconds&&(m.width!==width||m.height!==height))||fatal)throw Error('Encoded media did not decode: '+JSON.stringify({measurements:m,transforms:[...stats.values()]}));
   let performanceResult=null;
   if(seconds){
+   await delay(5000); // allow adaptation before sampling, report actual resolution
    const before=await measures(),start=performance.now(),startTick=tick;
    await delay(seconds*1000);
    const after=await measures(),elapsed=(performance.now()-start)/1000;
    const actualFps=(after.frames-before.frames)/elapsed;
-   performanceResult={requested:{width,height,fps,maxBitrate},durationSeconds:elapsed,sourceFps:(tick-startTick)/elapsed,decodedFps:actualFps,encodedFps:(after.encoded-before.encoded)/elapsed,videoMbps:(after.videoBytes-before.videoBytes)*8/elapsed/1e6,meanEncodeMs:(after.encodeTime-before.encodeTime)*1000/Math.max(1,after.encoded-before.encoded),audioJitterMs:after.jitter*1000,localRttMs:after.rtt===null?null:after.rtt*1000,videoPacketsLost:after.videoLost-before.videoLost,audioPacketsLost:after.audioLost-before.audioLost,transformStats:[...stats.values()],targetMet:actualFps>=fps*.95&&after.width===width&&after.height===height};
+   performanceResult={requested:{width,height,fps,maxBitrate},durationSeconds:elapsed,actualWidth:after.width,actualHeight:after.height,sourceFps:(tick-startTick)/elapsed,decodedFps:actualFps,encodedFps:(after.encoded-before.encoded)/elapsed,videoMbps:(after.videoBytes-before.videoBytes)*8/elapsed/1e6,meanEncodeMs:(after.encodeTime-before.encodeTime)*1000/Math.max(1,after.encoded-before.encoded),audioJitterMs:after.jitter*1000,localRttMs:after.rtt===null?null:after.rtt*1000,videoPacketsLost:after.videoLost-before.videoLost,audioPacketsLost:after.audioLost-before.audioLost,transformStats:[...stats.values()],targetMet:actualFps>=fps*.95&&after.width===width&&after.height===height};
    if(fatal||after.frames<=before.frames||after.recvAudio<=before.recvAudio)throw Error('Media stalled during performance sample');
   }
   // Stop decrypting immediately on local epoch invalidation.

@@ -39,7 +39,7 @@ jobs:
           node --check cloudflare/generated/commands.cjs
           node --test cloudflare/realtime.test.mjs cloudflare/media-controller.test.mjs cloudflare/frame-crypto.test.mjs cloudflare/frame-mls.test.mjs cloudflare/budget.test.mjs
           node --test ci/experimental/group-info-regression.test.cjs
-          node --test cloudflare/stage-transport.test.cjs cloudflare/quality-policy.test.mjs cloudflare/launch-gate.test.mjs
+          node --test cloudflare/stage-transport.test.cjs cloudflare/quality-policy.test.mjs cloudflare/launch-gate.test.mjs cloudflare/stage-config.test.cjs
           python cloudflare/prepare-stage-client.py
           node --check source/kozzychat-v5.0.0-beta.8/public/app.js
       - name: Install pinned local Cloudflare runtime and bundle without deployment
@@ -163,3 +163,88 @@ jobs:
           name: cloudflare-test-dependency-lock
           path: cloudflare/package-lock.json
           if-no-files-found: warn
+
+  native-preview:
+    needs: worker
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Assemble exact reviewed client
+        run: |
+          python - <<'PY'
+          import hashlib, pathlib, zipfile
+          p=pathlib.Path('kozzychat-v5.0.0-beta.8-validation.zip')
+          assert hashlib.sha256(p.read_bytes()).hexdigest()=='bd073155f6acba610e754b11e029a14e783467ccc874ee5722ec9e756a9e6b36'
+          with zipfile.ZipFile(p) as z:
+              for e in z.infolist():
+                  n=pathlib.PurePosixPath(e.filename)
+                  assert n.parts and n.parts[0]=='kozzychat-v5.0.0-beta.8' and not n.is_absolute() and '..' not in n.parts and '\\' not in e.filename
+                  assert (e.external_attr>>16)&0o170000!=0o120000
+              z.extractall('source')
+          PY
+          python ci/apply-mls-state.py
+          python cloudflare/prepare-stage-client.py
+          python cloudflare/prepare-native-preview.py
+          node --test cloudflare/stage-config.test.cjs cloudflare/stage-transport.test.cjs
+          node --check source/kozzychat-v5.0.0-beta.8/desktop/stage-main.cjs
+      - name: Prepare Inno Setup
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $inno = "${env:ProgramFiles(x86)}\Inno Setup 6"
+          if (-not (Test-Path "$inno\ISCC.exe")) {
+            choco install innosetup --yes --no-progress
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          if (-not (Test-Path "$inno\ISCC.exe")) { throw "ISCC.exe missing" }
+          $inno | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+      - name: Resolve and audit dependencies
+        working-directory: source/kozzychat-v5.0.0-beta.8/desktop
+        run: |
+          npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+          npm ci --no-audit --no-fund
+          npm audit --audit-level=high
+      - name: Build Ubuntu package
+        if: runner.os == 'Linux'
+        working-directory: source/kozzychat-v5.0.0-beta.8/desktop
+        run: |
+          npm run build:deb
+          dpkg-deb --info ../desktop-dist/*.deb
+          dpkg-deb --contents ../desktop-dist/*.deb > "$RUNNER_TEMP/preview-deb-content.txt"
+          grep 'opt/kozzychat-cloudflare-preview/resources/app.asar' "$RUNNER_TEMP/preview-deb-content.txt"
+      - name: Build Windows setup
+        if: runner.os == 'Windows'
+        working-directory: source/kozzychat-v5.0.0-beta.8/desktop
+        run: npm run build:installer:windows
+      - name: Inspect packaged entry point
+        working-directory: source/kozzychat-v5.0.0-beta.8/desktop
+        run: |
+          node - <<'JS'
+          const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict'),asar=require('@electron/asar');
+          const dir='../desktop-dist',builds=fs.readdirSync(dir).filter(n=>n.startsWith('KozzyChat-'));
+          assert.equal(builds.length,1);
+          const archive=path.join(dir,builds[0],'resources','app.asar'),pkg=JSON.parse(asar.extractFile(archive,'package.json'));
+          assert.equal(pkg.main,'stage-main.cjs');assert.equal(pkg.name,'kozzychat-cloudflare-preview');
+          for(const name of ['stage-main.cjs','stage-config.cjs','stage-transport.cjs','ui/app.js','ui/vendor/hush_crypto_bg.wasm'])assert.ok(asar.extractFile(archive,name).length>0);
+          JS
+      - name: Upload unsigned private chat preview
+        uses: actions/upload-artifact@v4
+        with:
+          name: cloudflare-chat-preview-${{ matrix.os }}
+          path: |
+            source/kozzychat-v5.0.0-beta.8/desktop-dist/*.deb
+            source/kozzychat-v5.0.0-beta.8/desktop-dist/*-setup.exe
+          if-no-files-found: error
