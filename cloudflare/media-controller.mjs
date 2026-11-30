@@ -17,7 +17,9 @@ function snapshot(repository,deviceId,roomId){
  if(new Set(ids).size!==ids.length||ids.length>MAX_ROOM)denied();
  return {roomId,epoch:room.currentEpoch,hash:room.groupInfoHash,role:member.role,members:JSON.stringify(ids)};
 }
-export function createMediaController(repository,provider,{now=Date.now,random=()=>crypto.randomUUID().replaceAll('-',''),budget=null,journal=null,schedule=null}={}){
+export function createMediaController(repository,provider,{now=Date.now,random=()=>crypto.randomUUID().replaceAll('-',''),budget=null,journal=null,schedule=null,requireDescriptors=false,actionPrefix='media.fixture.'}={}){
+ if(!['media.fixture.','media.realtime.'].includes(actionPrefix))throw Error('Invalid action namespace');
+ if(actionPrefix==='media.realtime.'&&(!requireDescriptors||!budget||!journal||!schedule))throw Error('Real media security dependencies required');
  const sessions=new Map(); let queue=Promise.resolve(),blocked=journal?.blocked()??false;
  const serial=fn=>{const p=queue.then(fn);queue=p.catch(()=>{});return p;};
  function authorized(s){
@@ -82,6 +84,8 @@ export function createMediaController(repository,provider,{now=Date.now,random=(
  function lease(s){s.deadline=Math.min(now()+LEASE,s.turnDeadline);}
  async function dispatch(deviceId,action,b){
   await sweep();
+  if(typeof action!=='string'||!action.startsWith(actionPrefix))denied();
+  action='media.fixture.'+action.slice(actionPrefix.length);
   if(action==='media.fixture.open'){
    exact(b,['roomId','epoch','groupInfoHash']);
    if(blocked)conflict();
@@ -121,11 +125,12 @@ export function createMediaController(repository,provider,{now=Date.now,random=(
    if(s.phase!=='NEW'||s.binding.role==='guest'||!Array.isArray(b.tracks)||!b.tracks.length||b.tracks.length>3)denied();
    const kinds=new Set(),mids=new Set();
    const local=b.tracks.map(t=>{
-    exact(t,['kind','mid']);
+    exact(t,['kind','mid','descriptor']);
+    if((requireDescriptors||t.descriptor!==undefined)&&(typeof t.descriptor!=='string'||t.descriptor.length<1||t.descriptor.length>16384))denied();
     if(!['mic','screen','system-audio'].includes(t.kind)||kinds.has(t.kind)||typeof t.mid!=='string'||! /^[A-Za-z0-9_-]{1,32}$/.test(t.mid)||mids.has(t.mid))denied();
     if(t.kind==='screen'&&['voice-only','stop'].includes(budget?.status().level))denied();
     kinds.add(t.kind);mids.add(t.mid);
-    return {kind:t.kind,mid:t.mid,trackName:'trk_'+random()};
+    return {kind:t.kind,mid:t.mid,trackName:'trk_'+random(),...(t.descriptor===undefined?{}:{descriptor:t.descriptor})};
    });
    return mutation(s,async()=>{
     for(const t of local)s.mids.add(t.mid);
@@ -143,7 +148,7 @@ export function createMediaController(repository,provider,{now=Date.now,random=(
   }
   if(action==='media.fixture.list'){
    exact(b,['roomId','mediaId']);
-   return visible(s).flatMap(p=>p.tracks.map(t=>({publicationId:t.publicationId,kind:t.kind,deviceId:p.deviceId})));
+   return visible(s).flatMap(p=>p.tracks.map(t=>({publicationId:t.publicationId,kind:t.kind,deviceId:p.deviceId,...(t.descriptor===undefined?{}:{descriptor:t.descriptor})})));
   }
   if(action==='media.fixture.subscribe'){
    exact(b,['roomId','mediaId','publications']);

@@ -99,3 +99,12 @@ test('TURN is revoked even when SFU closure fails and admissions remain blocked'
  assert.equal(f.c.stats().blocked,true);
  await assert.rejects(f.open(B));
 });
+
+test('real namespace cannot be instantiated without required security dependencies',()=>{
+ assert.throws(()=>createMediaController({},fixtureProvider(),{actionPrefix:'media.realtime.'}),/security dependencies/);
+});
+test('fixture forwards opaque encrypted descriptor without provider credentials',async()=>{
+ const f=setup(),a=await f.open(A),b=await f.open(B);
+ await f.send(A,'publish',f.payload(a,{offer:{},tracks:[{kind:'mic',mid:'0',descriptor:'opaque-mls-envelope'}]}));await f.send(A,'ready',f.payload(a));
+ const list=await f.send(B,'list',f.payload(b));assert.equal(list[0].descriptor,'opaque-mls-envelope');assert.ok(!JSON.stringify(list).includes('fixture1'));
+});
