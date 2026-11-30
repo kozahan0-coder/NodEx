@@ -5,7 +5,7 @@ const {pathToFileURL}=require('node:url');
 app.commandLine.appendSwitch('autoplay-policy','no-user-gesture-required');
 app.disableHardwareAcceleration();
 process.env.KOZZY_MLS_FIXTURE_ONLY='1';
-const allowed=new Set(['encoded-smoke.html','encoded-smoke.mjs','frame-crypto.mjs','frame-transform-worker.mjs']);
+const allowed=new Set(['encoded-smoke.html','encoded-smoke.mjs','frame-crypto.mjs','frame-transform-worker.mjs','signed-frame.mjs']);
 const server=http.createServer((req,res)=>{
  const p=req.url.slice(1);
  if(req.method!=='GET'||!allowed.has(p)){res.writeHead(404);res.end();return;}
@@ -26,7 +26,7 @@ async function run(){
   const name=process.env.KOZZY_PERF_PROFILE||'smoke';
   const profiles={smoke:{},'720p30':{width:1280,height:720,fps:30,seconds:8,maxBitrate:2500000},'1080p60':{width:1920,height:1080,fps:60,seconds:8,maxBitrate:6000000}};
   if(!Object.hasOwn(profiles,name))throw Error('Unknown profile');
-  const result=await win.webContents.executeJavaScript('window.runEncodedSmoke('+JSON.stringify({aliceId:f.aliceId,alice:[...f.alice],bob:[...f.bob],profile:profiles[name]})+')',true);
+  const result=await win.webContents.executeJavaScript('window.runEncodedSmoke('+JSON.stringify({aliceId:f.aliceId,alice:[...f.alice],bob:[...f.bob],profile:profiles[name],signed:process.env.KOZZY_SIGNED_FRAMES==='1'})+')',true);
   if(result?.pass!==true)throw Error('Invalid fixture result');
   console.log('ENCODED_MEDIA_RESULT '+JSON.stringify({profile:name,...result}));
  }finally{f.alice.fill(0);f.bob.fill(0);f.rotated.fill(0);win.destroy();server.close();}

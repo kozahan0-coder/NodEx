@@ -37,7 +37,7 @@ jobs:
           python ci/apply-mls-state.py
           python cloudflare/prepare.py
           node --check cloudflare/generated/commands.cjs
-          node --test cloudflare/realtime.test.mjs cloudflare/media-controller.test.mjs cloudflare/frame-crypto.test.mjs cloudflare/frame-mls.test.mjs cloudflare/budget.test.mjs cloudflare/media-journal.test.mjs cloudflare/realtime-probe.test.mjs cloudflare/realtime-client.test.mjs
+          node --test cloudflare/realtime.test.mjs cloudflare/media-controller.test.mjs cloudflare/frame-crypto.test.mjs cloudflare/frame-mls.test.mjs cloudflare/budget.test.mjs cloudflare/media-journal.test.mjs cloudflare/realtime-probe.test.mjs cloudflare/realtime-client.test.mjs cloudflare/media-descriptor.test.mjs
           node --test ci/experimental/group-info-regression.test.cjs
           node --test cloudflare/stage-transport.test.cjs cloudflare/quality-policy.test.mjs cloudflare/launch-gate.test.mjs cloudflare/stage-config.test.cjs
           python cloudflare/prepare-stage-client.py
@@ -105,6 +105,9 @@ jobs:
           sudo chown root:root "$ELECTRON/chrome-sandbox"
           sudo chmod 4755 "$ELECTRON/chrome-sandbox"
           timeout 85s xvfb-run -a "$GITHUB_WORKSPACE/source/kozzychat-v5.0.0-beta.8/desktop/node_modules/.bin/electron" "$GITHUB_WORKSPACE/cloudflare/encoded-smoke.cjs" 2>&1 | tee "$GITHUB_WORKSPACE/encoded-smoke.log"
+      - name: Signed encoded audio and video loopback
+        run: |
+          KOZZY_SIGNED_FRAMES=1 timeout 85s xvfb-run -a "$GITHUB_WORKSPACE/source/kozzychat-v5.0.0-beta.8/desktop/node_modules/.bin/electron" "$GITHUB_WORKSPACE/cloudflare/encoded-smoke.cjs"
       - name: Measure 720p30 and 1080p60 software encoded media
         if: ${{ !cancelled() && steps.electron_base.outcome == 'success' }}
         shell: bash

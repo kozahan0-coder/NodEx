@@ -18,21 +18,23 @@ window.runEncodedSmoke=async function(fixture){
  const audioContext=new AudioContext(),osc=audioContext.createOscillator(),dest=audioContext.createMediaStreamDestination();
  const gain=audioContext.createGain();gain.gain.value=.05;osc.frequency.value=440;osc.connect(gain).connect(dest);osc.start();await audioContext.resume();
  const audio=dest.stream.getAudioTracks()[0],contexts={};
+ const signed=fixture.signed===true;
  try{
   for(const [track,kind,codec] of [[video,'screen','VP8'],[audio,'mic','opus']]){
    const c=freshStreamContext({roomId:'room_'+'R'.repeat(24),deviceId:fixture.aliceId,epoch:1,kind,codec});
    contexts[track.kind]=c;
+   if(signed){const pair=await crypto.subtle.generateKey('Ed25519',false,['sign','verify']);contexts[track.kind]={...c,publicKey:new Uint8Array(await crypto.subtle.exportKey('raw',pair.publicKey)),privateKey:pair.privateKey};}
    const options={direction:'sendonly'};
    if(seconds&&track.kind==='video')options.sendEncodings=[{maxBitrate,maxFramerate:fps}];
    const t=a.addTransceiver(track,options);
    const choices=RTCRtpSender.getCapabilities(track.kind).codecs.filter(x=>x.mimeType.toLowerCase()===track.kind+'/'+codec.toLowerCase());
    if(!choices.length)throw Error('Required codec unavailable');
    t.setCodecPreferences(choices);
-   t.sender.transform=new RTCRtpScriptTransform(sendWorker,{mode:'send',context:c,frameKey:new Uint8Array(fixture.alice)});
+   t.sender.transform=new RTCRtpScriptTransform(sendWorker,{mode:'send',context:c,frameKey:new Uint8Array(fixture.alice),...(signed?{signed:true,signingKey:contexts[track.kind].privateKey}: {})});
   }
   b.ontrack=e=>{
-   const c=contexts[e.track.kind];
-   e.receiver.transform=new RTCRtpScriptTransform(recvWorker,{mode:'receive',context:c,frameKey:new Uint8Array(fixture.bob)});
+   const {privateKey,...c}=contexts[e.track.kind];
+   e.receiver.transform=new RTCRtpScriptTransform(recvWorker,{mode:'receive',context:c,frameKey:new Uint8Array(fixture.bob),...(signed?{signed:true,publicKey:c.publicKey}: {})});
    const el=document.getElementById(e.track.kind==='video'?'video':'audio');
    el.srcObject=new MediaStream([e.track]);void el.play().catch(()=>{});
   };

@@ -10,7 +10,7 @@ function createStageTransport({origin,upstream,token,assets,uiDir,bounded,fetche
  const csp="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data: blob:; media-src 'none'; connect-src 'self'; worker-src 'self'; object-src 'none'; frame-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
  const headers=type=>({'content-type':type,'content-security-policy':csp,'x-content-type-options':'nosniff','cache-control':'no-store','referrer-policy':'no-referrer','permissions-policy':'camera=(), microphone=(), display-capture=(), geolocation=()','cross-origin-resource-policy':'same-origin'});
  const json=(body,status=200)=>new Response(JSON.stringify(body),{status,headers:headers('application/json; charset=utf-8')});
- const mime={html:'text/html; charset=utf-8',css:'text/css; charset=utf-8',js:'text/javascript; charset=utf-8',svg:'image/svg+xml',wasm:'application/wasm'};
+ const mime={html:'text/html; charset=utf-8',css:'text/css; charset=utf-8',js:'text/javascript; charset=utf-8',mjs:'text/javascript; charset=utf-8',svg:'image/svg+xml',wasm:'application/wasm'};
  function classify(url,method){
   try{
    const u=new URL(url);

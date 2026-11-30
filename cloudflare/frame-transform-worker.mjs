@@ -1,4 +1,5 @@
 import {createFrameCipher} from './frame-crypto.mjs';
+import {createSignedSender,createSignedReceiver} from './signed-frame.mjs';
 // No key fallback, plaintext pass-through or network access. Each worker owns
 // its non-extractable CryptoKeys; revocation destroys every active transform.
 const used=new Set(),active=new Set();
@@ -20,7 +21,7 @@ self.onrtctransform=event=>{
   if(revoked||used.has(mode+':'+id))throw Error('Reused or revoked transform');
   used.add(mode+':'+id);
   const raw=o.frameKey;
-  try{cipher=await createFrameCipher({frameKey:raw,context:o.context,mode});}
+  try{cipher=await (o.signed===true?(mode==='send'?createSignedSender({frameKey:raw,context:o.context,signingKey:o.signingKey}):createSignedReceiver({frameKey:raw,context:o.context,publicKey:o.publicKey})):createFrameCipher({frameKey:raw,context:o.context,mode}));}
   finally{if(raw instanceof Uint8Array)raw.fill(0);}
   if(revoked){cipher.close();throw Error('Revoked transform');}
   active.add(cipher);
