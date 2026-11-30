@@ -61,6 +61,11 @@ app.whenReady().then(async()=>{
  const reply='cf-reply-'+randomBytes(12).toString('hex');
  await js(bob,'els.chatInput.value='+JSON.stringify(reply)+';sendChat({preventDefault(){}})');
  await until(alice,'els.messages.textContent.includes('+JSON.stringify(reply)+')','reply decrypted',25000);
+ // Exercise the actual renderer crypto-worker RPC and locally loaded media modules.
+ const desc=await js(alice,`(async()=>{const {freshStreamContext}=await import('/frame-crypto.mjs');const r=state.roomStatus.room,binding={roomId:r.id,epoch:Number(r.currentEpoch),groupInfoHash:r.groupInfoHash};const context=freshStreamContext({...binding,deviceId:state.identity.deviceId,kind:'mic',codec:'opus'});const k=await crypto.subtle.generateKey('Ed25519',false,['sign','verify']);const publicKey=new Uint8Array(await crypto.subtle.exportKey('raw',k.publicKey));return {descriptor:await rpc('media.sealDescriptor',{binding,context,publicKey}),binding,deviceId:state.identity.deviceId};})()`);
+ const opened=await js(bob,`rpc('media.openDescriptor',{binding:${JSON.stringify(desc.binding)},descriptor:${JSON.stringify(desc.descriptor)},expectedDeviceId:${JSON.stringify(desc.deviceId)},activeDeviceIds:state.roomStatus.members.filter(m=>m.state==='ACTIVE').map(m=>m.deviceId)}).then(r=>({deviceId:r.context.deviceId,kind:r.context.kind,publicKeyLength:r.publicKey.length}))`);
+ assert.deepEqual(opened,{deviceId:desc.deviceId,kind:'mic',publicKeyLength:32});checks.push('actual two renderer crypto workers authenticated media descriptor');
+ assert.equal(await js(alice,"import('/realtime-ui.mjs').then(m=>typeof m.createMediaUi)"),'function');checks.push('native renderer loads realtime UI module');
  for(const w of [alice,bob]){
   assert.ok(await js(w,'state.capabilities.mediaActive===false && els.mic.disabled && els.screen.disabled && els.joinRoom.disabled'));
   const r=await js(w,'fetch("/api/v4/commands",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({action:"room.livekitToken"})}).then(r=>r.status)');

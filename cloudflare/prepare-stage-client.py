@@ -11,6 +11,7 @@ def replace(a,b):
 replace("  state.launchPayload = readLaunchPayload();", """  if(state.capabilities.mode!=='private-staging'||state.capabilities.backend!=='cloudflare-durable-object'||state.capabilities.mediaActive!==false||state.capabilities.pollingMode!=='bounded-short-poll')throw new Error('Bu deneme yalnız Cloudflare sohbet sunucusuna bağlanabilir.');
   state.launchPayload = readLaunchPayload();""")
 replace('async function connectMedia() {','''async function connectMedia() {
+  if(state.capabilities?.backend==='cloudflare-durable-object'&&state.capabilities?.mediaActive===true)return connectCloudflareMedia();
   if(state.capabilities?.mediaActive===false){
     els.mediaStatus.textContent='Cloudflare özel deneme · Ses ve ekran paylaşımı henüz kapalı';
     return;
@@ -28,10 +29,18 @@ replace('    finally { if (state.eventPollAbort === controller) state.eventPollA
     await new Promise(resolve=>setTimeout(resolve,4000));''')
 replace("  }), 3000);\n  approvePreauthorizedCommits().catch(() => {});","  }), 6000);\n  approvePreauthorizedCommits().catch(() => {});")
 replace('  eventPollLoop(generation).catch((error)', '  eventPollLoop(generation).catch((error)')
+replace('async function disconnectMedia(explicit=true){','async function disconnectMedia(explicit=true){\n  stopCloudflareMedia("Görüşme kapatıldı");')
+replace("  state.roomStatus = status;","  state.roomStatus = status;\n  if(state.cfMedia){try{state.cfAssertBinding?.();}catch{stopCloudflareMedia('MLS üyeliği değişti');}}")
+replace("event.kind === 'mls.commit' && (state.room || mediaConnecting)","event.kind === 'mls.commit' && (state.room || state.cfMedia || mediaConnecting)")
+replace("  if (state.room && !enabled)","  if ((state.room || state.cfMedia) && !enabled)")
+replace("state.capabilities.mediaActive!==false","(state.capabilities.mediaActive!==false && !(state.capabilities.mediaActive===true&&state.capabilities.realtimeProtocol===1))")
+s=s.replace("initialize().catch((error)=>","initialize().catch((error)=>") # keep existing initialization
+s=s+"\n"+Path('cloudflare/realtime-overlay.js').read_text(encoding='utf8')
 p.write_text(s,encoding='utf8')
 
 # Local cryptographic worker integration. Production media remains disabled.
-shutil.copyfile(Path('cloudflare/media-descriptor.mjs'),root/'public/media-descriptor.mjs')
+for name in ('media-descriptor.mjs','realtime-ui.mjs','realtime-client.mjs','frame-crypto.mjs','signed-frame.mjs','frame-transform-worker.mjs'):
+ shutil.copyfile(Path('cloudflare')/name,root/'public'/name)
 p=root/'public/crypto-worker.js'
 s=p.read_text(encoding='utf8')
 s="import {sealMediaDescriptor,openMediaDescriptor} from './media-descriptor.mjs';\n"+s
@@ -57,4 +66,4 @@ p=root/'desktop/policy.cjs'
 s=p.read_text(encoding='utf8')
 anchor="'/crypto-worker.js':'crypto-worker.js',"
 assert s.count(anchor)==1
-p.write_text(s.replace(anchor,anchor+"'/media-descriptor.mjs':'media-descriptor.mjs',"),encoding='utf8')
+p.write_text(s.replace(anchor,anchor+''.join("'/"+name+"':'"+name+"'," for name in ('media-descriptor.mjs','realtime-ui.mjs','realtime-client.mjs','frame-crypto.mjs','signed-frame.mjs','frame-transform-worker.mjs'))),encoding='utf8')

@@ -1,6 +1,6 @@
 // Realtime transport driver. Not a standalone UI and never an automatic fallback.
 // command() must sign the exact body with the existing device identity.
-// sealDescriptor/openDescriptor must use authenticated MLS application messages;
+// sealDescriptor/openDescriptor must bind to the verified MLS exporter and device identity;
 // no plaintext/unauthenticated descriptor fallback is provided.
 import {freshStreamContext} from './frame-crypto.mjs';
 const TURN=new Set(['turn:turn.cloudflare.com:3478?transport=udp','turn:turn.cloudflare.com:443?transport=udp','turn:turn.cloudflare.com:3478?transport=tcp','turn:turn.cloudflare.com:80?transport=tcp','turns:turn.cloudflare.com:5349?transport=tcp','turns:turn.cloudflare.com:443?transport=tcp']);
@@ -96,7 +96,7 @@ export function createRealtimeClient({command,binding,deviceId,sealDescriptor,op
      const context=freshStreamContext({roomId:bound.roomId,epoch:bound.epoch,deviceId,kind:entry.kind,codec});
      const options={direction:'sendonly',sendEncodings:[{maxBitrate:entry.kind==='screen'?2500000:64000,...(entry.kind==='screen'?{maxFramerate:30}:{})}]};
      const t=pc.addTransceiver(entry.track,options);configure(t,entry.track.kind,codec);
-     const transform=installSender(t.sender,context);
+     const transform=await installSender(t.sender,context);live();
      if(typeof transform?.close!=='function'||!transform.publicKey)throw Error('Authenticated sender transform missing');
      transforms.add(transform);
      const descriptor=await sealDescriptor({context,publicKey:transform.publicKey,groupInfoHash:bound.groupInfoHash});
