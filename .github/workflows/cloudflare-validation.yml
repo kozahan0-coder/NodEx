@@ -39,6 +39,9 @@ jobs:
           node --check cloudflare/generated/commands.cjs
           node --test cloudflare/realtime.test.mjs cloudflare/media-controller.test.mjs cloudflare/frame-crypto.test.mjs cloudflare/frame-mls.test.mjs cloudflare/budget.test.mjs
           node --test ci/experimental/group-info-regression.test.cjs
+          node --test cloudflare/stage-transport.test.cjs
+          python cloudflare/prepare-stage-client.py
+          node --check source/kozzychat-v5.0.0-beta.8/public/app.js
       - name: Install pinned local Cloudflare runtime and bundle without deployment
         working-directory: cloudflare
         env:
@@ -98,6 +101,35 @@ jobs:
           sudo chown root:root "$ELECTRON/chrome-sandbox"
           sudo chmod 4755 "$ELECTRON/chrome-sandbox"
           timeout 85s xvfb-run -a "$GITHUB_WORKSPACE/source/kozzychat-v5.0.0-beta.8/desktop/node_modules/.bin/electron" "$GITHUB_WORKSPACE/cloudflare/encoded-smoke.cjs" 2>&1 | tee "$GITHUB_WORKSPACE/encoded-smoke.log"
+      - name: Two actual Electron renderers on local Cloudflare Worker
+        shell: bash
+        env:
+          WRANGLER_SEND_METRICS: 'false'
+        run: |
+          set -euo pipefail
+          umask 077
+          export KOZZY_STAGE_TOKEN="$(openssl rand -hex 32)"
+          export KOZZY_STAGE_CODE="$(openssl rand -hex 32)"
+          echo "::add-mask::$KOZZY_STAGE_TOKEN"
+          echo "::add-mask::$KOZZY_STAGE_CODE"
+          T="$(mktemp -d "$RUNNER_TEMP/kozzy-client-XXXXXX")"
+          printf 'STAGING_TOKEN=%s\nINSTANCE_ACCESS_CODE=%s\nSTAGING_ENABLED=1\n' "$KOZZY_STAGE_TOKEN" "$KOZZY_STAGE_CODE" > cloudflare/.dev.vars
+          (cd cloudflare && exec setsid ./node_modules/.bin/wrangler dev --local --ip 127.0.0.1 --port 18787 --persist-to "$T/storage") >"$T/workerd.log" 2>&1 &
+          PID=$!
+          trap 'kill -- -"$PID" 2>/dev/null || true; wait "$PID" 2>/dev/null || true; rm -f cloudflare/.dev.vars; rm -rf "$T"' EXIT
+          for i in $(seq 1 45); do
+            if curl -fsS -H "Authorization: Bearer $KOZZY_STAGE_TOKEN" http://127.0.0.1:18787/healthz >/dev/null 2>&1; then break; fi
+            sleep 1
+          done
+          curl -fsS -H "Authorization: Bearer $KOZZY_STAGE_TOKEN" http://127.0.0.1:18787/healthz >/dev/null
+          timeout 175s xvfb-run -a "$GITHUB_WORKSPACE/source/kozzychat-v5.0.0-beta.8/desktop/node_modules/.bin/electron" "$GITHUB_WORKSPACE/cloudflare/stage-client-smoke.cjs" 2>&1 | tee "$GITHUB_WORKSPACE/stage-client.log"
+      - name: Preserve stage client test output
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: stage-client-log
+          path: stage-client.log
+          if-no-files-found: warn
       - name: Preserve encoded media test output
         if: always()
         uses: actions/upload-artifact@v4

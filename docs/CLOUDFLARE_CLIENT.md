@@ -1,0 +1,3 @@
+ # Private Cloudflare client stage
+
+Uses existing Electron UI and OpenMLS worker with a separate restricted main-process transport. The stage secret is not a consumer login and must never be shipped in installers. Local fixture only: HTTPS renderer origin is synthetic, actual upstream is local workerd, no live Cloudflare or OS vault tests. Short polling is deliberately bounded; hibernating WebSocket notification remains needed to scale within Free quotas. Media controls disabled and media commands blocked in both client and Worker; no LiveKit or other provider fallback. Do not release until signed operator descriptors, per-device admission, actual E2EE SFU interoperability, cost enforcement and native installer tests are completed.

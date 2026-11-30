@@ -47,6 +47,7 @@ export class KozzyState extends DurableObject {
   const p=new URL(req.url);
   if(p.search||p.hash)return reject();
   if(req.method==='GET'&&p.pathname==='/healthz')return json({ok:true,mode:'private-staging',mediaActive:false});
+  if(req.method==='GET'&&p.pathname==='/api/v4/capabilities')return json({ok:true,mode:'private-staging',backend:'cloudflare-durable-object',protocolVersion:4,groupInfoConsensusVersion:1,metadataPolicyVersion:1,mlsActive:true,failClosed:true,registrationGate:true,mediaActive:false,pollingMode:'bounded-short-poll'});
   if(req.method!=='POST'||p.pathname!=='/api/v4/commands')return reject();
   if(!/^application\/json(?:;|$)/i.test(req.headers.get('content-type')||''))return reject(415);
   // Bounded stage-only rate limit. In-memory counters may reset on eviction,
