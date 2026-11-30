@@ -18,7 +18,7 @@ export function inspectLaunch({config,evidence}){
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
  try{
-  const result=inspectLaunch({config:JSON.parse(readFileSync(new URL('./wrangler.jsonc',import.meta.url),'utf8')),evidence:JSON.parse(readFileSync(new URL('./release-evidence.json',import.meta.url),'utf8'))});
+  const result=inspectLaunch({config:JSON.parse(readFileSync(new URL('./wrangler.local.jsonc',import.meta.url),'utf8')),evidence:JSON.parse(readFileSync(new URL('./release-evidence.json',import.meta.url),'utf8'))});
   console.log(JSON.stringify(result,null,2));process.exitCode=result.ready?0:2;
  }catch{console.error('Launch readiness data unavailable or invalid');process.exitCode=2;}
 }

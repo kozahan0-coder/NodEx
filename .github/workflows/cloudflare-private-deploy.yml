@@ -108,7 +108,7 @@ jobs:
           if(found.status!==404)throw Error('Existing Worker or unable to confirm absence: abort');
           const sub=await get('/subdomain'),data=await sub.json();
           if(!sub.ok||data.success!==true||! /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(data.result?.subdomain||''))throw Error('Enable workers.dev subdomain in account first');
-          const c=JSON.parse(fs.readFileSync('wrangler.jsonc','utf8'));
+          const c=JSON.parse(fs.readFileSync('wrangler.local.jsonc','utf8'));
           if(c.workers_dev!==false||c.preview_urls!==false||c.vars?.STAGING_ENABLED!=='0')throw Error('Unexpected base config');
           c.name=e.WORKER_NAME;c.workers_dev=true;c.preview_urls=false;c.vars={STAGING_ENABLED:'1'};
           c.secrets={required:['STAGING_TOKEN','INSTANCE_ACCESS_CODE']};

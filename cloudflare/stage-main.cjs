@@ -9,10 +9,10 @@ const userDir=path.join(app.getPath('appData'),'KozzyChat-Cloudflare-Preview');
 fs.mkdirSync(userDir,{recursive:true,mode:0o700});app.setPath('userData',userDir);
 const configFile=()=>path.join(app.getPath('userData'),'private-connection.enc');
 async function choose(){
- const f=await dialog.showOpenDialog({title:'KozzyChat özel bağlantı dosyası',properties:['openFile'],filters:[{name:'Özel bağlantı',extensions:['json']}]});
+ const f=await dialog.showOpenDialog({title:'KozzyChat — kaydettiğin bağlantı anahtarını seç',properties:['openFile'],filters:[{name:'Özel bağlantı',extensions:['txt','json']}]});
  if(f.canceled)return null;
  const c=connections.readInvite(f.filePaths[0]);
- const r=await dialog.showMessageBox({type:'warning',title:'Özel deneme sunucusu',message:'Bu adresi güvendiğin sunucu işletmecisiyle doğrula.',detail:c.origin+'\nYalnız şifreli metin sohbeti açıktır. Ses ve ekran paylaşımı kapalıdır. Bağlantı dosyası gizli grup erişim anahtarı içerir.',buttons:['Vazgeç','Bağlan'],defaultId:0,cancelId:0,noLink:true});
+ const r=await dialog.showMessageBox({type:'warning',title:'Özel deneme sunucusu',message:'Bu adresi güvendiğin sunucu işletmecisiyle doğrula. Bağlantı anahtarın şifreli işletim sistemi kasasına kaydedilecek.',detail:c.origin+'\nYalnız şifreli metin sohbeti açıktır. Ses ve ekran paylaşımı kapalıdır. Bağlantı dosyası gizli grup erişim anahtarı içerir.',buttons:['Vazgeç','Bağlan'],defaultId:0,cancelId:0,noLink:true});
  return r.response===1?c:null;
 }
 function transport(c){return createStageTransport({origin:c.origin,upstream:c.origin,token:c.stageToken,assets:ASSETS,uiDir:path.join(__dirname,'ui'),bounded});}

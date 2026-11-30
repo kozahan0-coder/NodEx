@@ -1,17 +1,14 @@
 {
-  "name": "kozzychat-private-stage",
+  "name": "kozzychat",
   "main": "worker.mjs",
   "compatibility_date": "2026-01-01",
   "compatibility_flags": [
     "nodejs_compat"
   ],
-  "workers_dev": false,
+  "workers_dev": true,
   "preview_urls": false,
   "observability": {
     "enabled": false
-  },
-  "vars": {
-    "STAGING_ENABLED": "0"
   },
   "durable_objects": {
     "bindings": [
@@ -28,5 +25,6 @@
         "KozzyState"
       ]
     }
-  ]
+  ],
+  "keep_vars": true
 }

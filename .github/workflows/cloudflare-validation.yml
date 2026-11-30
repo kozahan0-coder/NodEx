@@ -50,7 +50,7 @@ jobs:
           npm install --package-lock-only --ignore-scripts --no-audit --no-fund
           npm ci --no-audit --no-fund
           npm audit --audit-level=high
-          ./node_modules/.bin/wrangler deploy --dry-run --outdir "$RUNNER_TEMP/kozzy-worker-bundle"
+          ./node_modules/.bin/wrangler deploy --config wrangler.local.jsonc --dry-run --outdir "$RUNNER_TEMP/kozzy-worker-bundle"
       - name: Real local workerd and persistent SQLite Durable Object
         shell: bash
         env:
@@ -69,7 +69,7 @@ jobs:
           trap cleanup EXIT
           printf 'STAGING_TOKEN=%s\nINSTANCE_ACCESS_CODE=%s\nSTAGING_ENABLED=1\nLOCAL_FIXTURE_DIAGNOSTICS=1\nLOCAL_MEDIA_FIXTURE=1\n' "$KOZZY_STAGE_TOKEN" "$KOZZY_STAGE_CODE" > cloudflare/.dev.vars
           start(){
-            (cd cloudflare && exec setsid ./node_modules/.bin/wrangler dev --local --ip 127.0.0.1 --port 18787 --persist-to "$T/storage") >"$T/workerd.log" 2>&1 &
+            (cd cloudflare && exec setsid ./node_modules/.bin/wrangler dev --config wrangler.local.jsonc --local --ip 127.0.0.1 --port 18787 --persist-to "$T/storage") >"$T/workerd.log" 2>&1 &
             PID=$!
             for i in $(seq 1 45); do
               if curl -fsS -H "Authorization: Bearer $KOZZY_STAGE_TOKEN" http://127.0.0.1:18787/healthz >/dev/null 2>&1; then return; fi
@@ -133,7 +133,7 @@ jobs:
           echo "::add-mask::$KOZZY_STAGE_CODE"
           T="$(mktemp -d "$RUNNER_TEMP/kozzy-client-XXXXXX")"
           printf 'STAGING_TOKEN=%s\nINSTANCE_ACCESS_CODE=%s\nSTAGING_ENABLED=1\n' "$KOZZY_STAGE_TOKEN" "$KOZZY_STAGE_CODE" > cloudflare/.dev.vars
-          (cd cloudflare && exec setsid ./node_modules/.bin/wrangler dev --local --ip 127.0.0.1 --port 18787 --persist-to "$T/storage") >"$T/workerd.log" 2>&1 &
+          (cd cloudflare && exec setsid ./node_modules/.bin/wrangler dev --config wrangler.local.jsonc --local --ip 127.0.0.1 --port 18787 --persist-to "$T/storage") >"$T/workerd.log" 2>&1 &
           PID=$!
           trap 'kill -- -"$PID" 2>/dev/null || true; wait "$PID" 2>/dev/null || true; rm -f cloudflare/.dev.vars; rm -rf "$T"' EXIT
           for i in $(seq 1 45); do
@@ -243,7 +243,7 @@ jobs:
           assert.equal(builds.length,1);
           const archive=path.join(dir,builds[0],'resources','app.asar'),pkg=JSON.parse(asar.extractFile(archive,'package.json'));
           assert.equal(pkg.main,'stage-main.cjs');assert.equal(pkg.name,'kozzychat-cloudflare-preview');
-          for(const name of ['stage-main.cjs','stage-config.cjs','stage-transport.cjs','ui/app.js','ui/vendor/hush_crypto_bg.wasm'])assert.ok(asar.extractFile(archive,name).length>0);
+          for(const name of ['stage-main.cjs','stage-config.cjs','stage-transport.cjs','ui/app.js','ui/vendor/hush_crypto_bg.wasm'])assert.ok(asar.extractFile(archive,path.normalize(name)).length>0);
           JS
       - name: Upload unsigned private chat preview
         uses: actions/upload-artifact@v4
