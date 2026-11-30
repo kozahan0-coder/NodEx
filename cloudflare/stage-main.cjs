@@ -1,11 +1,12 @@
 'use strict';
 const {app,BrowserWindow,session,dialog,Menu,ipcMain,safeStorage,clipboard}=require('electron');
-const path=require('node:path'),crypto=require('node:crypto');
+const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const {ASSETS}=require('./policy.cjs'),{bounded}=require('./transport.cjs'),{vaultKey}=require('./vault.cjs');
 const {createStageTransport}=require('./stage-transport.cjs'),connections=require('./stage-config.cjs');
 let win;
 app.setName('KozzyChat Cloudflare Preview');
-app.setPath('userData',path.join(app.getPath('appData'),'KozzyChat-Cloudflare-Preview'));
+const userDir=path.join(app.getPath('appData'),'KozzyChat-Cloudflare-Preview');
+fs.mkdirSync(userDir,{recursive:true,mode:0o700});app.setPath('userData',userDir);
 const configFile=()=>path.join(app.getPath('userData'),'private-connection.enc');
 async function choose(){
  const f=await dialog.showOpenDialog({title:'KozzyChat özel bağlantı dosyası',properties:['openFile'],filters:[{name:'Özel bağlantı',extensions:['json']}]});

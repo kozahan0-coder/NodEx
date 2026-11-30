@@ -225,6 +225,11 @@ jobs:
           dpkg-deb --info ../desktop-dist/*.deb
           dpkg-deb --contents ../desktop-dist/*.deb > "$RUNNER_TEMP/preview-deb-content.txt"
           grep 'opt/kozzychat-cloudflare-preview/resources/app.asar' "$RUNNER_TEMP/preview-deb-content.txt"
+          sudo apt-get update
+          sudo apt-get install -y apparmor
+          dpkg-deb -x ../desktop-dist/*.deb "$RUNNER_TEMP/preview-deb-extract"
+          apparmor_parser -Q -T "$RUNNER_TEMP/preview-deb-extract/etc/apparmor.d/kozzychat-cloudflare-preview"
+          test -z "$(find "$RUNNER_TEMP/preview-deb-extract/opt/kozzychat-cloudflare-preview" -type f -perm /6000 -print)"
       - name: Build Windows setup
         if: runner.os == 'Windows'
         working-directory: source/kozzychat-v5.0.0-beta.8/desktop
