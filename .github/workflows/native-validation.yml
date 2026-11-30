@@ -5,6 +5,8 @@ on:
     paths:
       - 'kozzychat-v5.0.0-beta.8-validation.zip'
       - '.github/workflows/native-validation.yml'
+      - 'ci/overlay/**'
+      - 'ci/apply-bootstrap.py'
 permissions:
   contents: read
 jobs:
@@ -49,6 +51,8 @@ jobs:
           # The preceding assertion still requires the reused invitation to receive HTTP 403.
           replace('test/api.test.js', "assert.equal(refreshed.json.result.enrollments.find((entry)=>entry.id===enrollmentId).state,'EXHAUSTED');", "assert.equal(refreshed.json.result.enrollments.some((entry)=>entry.id===enrollmentId),false);\n  assert.equal(refreshed.json.result.stats.activeEnrollments,0);")
           PY
+      - name: Apply zero-configuration onboarding overlay
+        run: python ci/apply-bootstrap.py
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
