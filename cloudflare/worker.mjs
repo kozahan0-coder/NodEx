@@ -3,6 +3,7 @@ import { makeCommands, Repository } from './generated/commands.cjs';
 import {timingSafeEqual,createHmac} from 'node:crypto';
 import {createMediaController} from './media-controller.mjs';
 import {fixtureProvider} from './fixture-provider.mjs';
+import {createBudget} from './budget.mjs';
 
 const headers={'content-type':'application/json; charset=utf-8','cache-control':'no-store','x-content-type-options':'nosniff','referrer-policy':'no-referrer'};
 const json=(body,status=200)=>new Response(JSON.stringify(body),{status,headers});
@@ -37,7 +38,8 @@ export class KozzyState extends DurableObject {
   });
   this.repository=new Repository({storage:this.ctx.storage,auditRetentionHours:24});
   // Never instantiate the real Realtime provider or return usable ICE credentials.
-  const fixtureMedia=localFixture?createMediaController(this.repository,fixtureProvider()):null;
+  this.budget=createBudget(this.ctx.storage);
+  const fixtureMedia=localFixture?createMediaController(this.repository,fixtureProvider(),{budget:this.budget}):null;
   this.commands=makeCommands(this.repository,{fixtureMedia,localFixtureDiagnostics:this.env.LOCAL_FIXTURE_DIAGNOSTICS==='1',instanceAccessCode:this.env.INSTANCE_ACCESS_CODE,maxDevices:32,maxGroups:8,maxGroupMembers:8,maxRoomsPerGroup:8,maxRoomEvents:5000,maxEventBytes:524288});
  }
  async fetch(req){
@@ -60,6 +62,7 @@ export class KozzyState extends DurableObject {
    const localFixture=this.env.LOCAL_FIXTURE_DIAGNOSTICS==='1'&&this.env.LOCAL_MEDIA_FIXTURE==='1'&&p.hostname==='127.0.0.1';
    if(command.action?.startsWith('media.fixture.')&&!localFixture)return reject(403);
    try{this.init(localFixture);}catch(e){if(this.env.LOCAL_FIXTURE_DIAGNOSTICS==='1')console.error('fixture-init',e.name,String(e.message).slice(0,240));return reject(503);}
+   try{this.budget.consumeCommand();}catch(e){return reject(e.code==='MEDIA_BUDGET'?429:503);}
    const result=await this.commands(command,Date.now());
    return json(result.body,result.status);
   }catch{return reject(400);}

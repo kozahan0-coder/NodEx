@@ -17,7 +17,7 @@ function snapshot(repository,deviceId,roomId){
  if(new Set(ids).size!==ids.length||ids.length>MAX_ROOM)denied();
  return {roomId,epoch:room.currentEpoch,hash:room.groupInfoHash,role:member.role,members:JSON.stringify(ids)};
 }
-export function createMediaController(repository,provider,{now=Date.now,random=()=>crypto.randomUUID().replaceAll('-','')}={}){
+export function createMediaController(repository,provider,{now=Date.now,random=()=>crypto.randomUUID().replaceAll('-',''),budget=null}={}){
  const sessions=new Map(); let queue=Promise.resolve(),blocked=false;
  const serial=fn=>{const p=queue.then(fn);queue=p.catch(()=>{});return p;};
  function authorized(s){
@@ -72,6 +72,8 @@ export function createMediaController(repository,provider,{now=Date.now,random=(
    if([...sessions.values()].some(s=>s.deviceId===deviceId)||sessions.size>=MAX_SESSIONS||[...sessions.values()].filter(s=>s.binding.roomId===v.roomId).length>=MAX_ROOM)conflict();
    const s={id:'med_'+random(),deviceId,binding:v,phase:'NEW',deadline:now()+LEASE,turnDeadline:Infinity,mids:new Set(),tracks:[],pulled:new Set()};
    if(sessions.has(s.id))conflict();
+   // Reserve before any provider operation. No refund, including uncertain failures.
+   const reservation=budget?.reserve({transport:1});
    sessions.set(s.id,s);
    return mutation(s,async()=>{
     const created=await provider.newSession();s.providerId=created.sessionId;
@@ -79,7 +81,7 @@ export function createMediaController(repository,provider,{now=Date.now,random=(
     const turn=await provider.turnCredentials();
     if(turn.iceTransportPolicy!=='relay'||turn.provider!=='cloudflare'||!Number.isSafeInteger(turn.expiresAt))denied();
     s.turnDeadline=turn.expiresAt*1000-30000;lease(s);authorized(s);
-    return {...view(s),relay:turn};
+    return {...view(s),relay:turn,...(reservation?{budget:reservation}:{})};
    });
   }
   if(action==='media.fixture.close'){
@@ -100,6 +102,7 @@ export function createMediaController(repository,provider,{now=Date.now,random=(
    const local=b.tracks.map(t=>{
     exact(t,['kind','mid']);
     if(!['mic','screen','system-audio'].includes(t.kind)||kinds.has(t.kind)||typeof t.mid!=='string'||! /^[A-Za-z0-9_-]{1,32}$/.test(t.mid)||mids.has(t.mid))denied();
+    if(t.kind==='screen'&&['voice-only','stop'].includes(budget?.status().level))denied();
     kinds.add(t.kind);mids.add(t.mid);
     return {kind:t.kind,mid:t.mid,trackName:'trk_'+random()};
    });
@@ -123,15 +126,16 @@ export function createMediaController(repository,provider,{now=Date.now,random=(
   if(action==='media.fixture.subscribe'){
    exact(b,['roomId','mediaId','publications']);
    if(s.phase!=='READY'||!Array.isArray(b.publications)||!b.publications.length||b.publications.length>21||new Set(b.publications).size!==b.publications.length||b.publications.some(x=>s.pulled.has(x)))conflict();
-   const available=new Map(visible(s).flatMap(p=>p.tracks.map(t=>[t.publicationId,{sessionId:p.providerId,trackName:t.trackName,source:p,publicationId:t.publicationId}])));
+   const available=new Map(visible(s).flatMap(p=>p.tracks.map(t=>[t.publicationId,{sessionId:p.providerId,trackName:t.trackName,source:p,publicationId:t.publicationId,kind:t.kind}])));
    const list=b.publications.map(x=>{if(!available.has(x))denied();return available.get(x);});
+   const reservation=budget?.reserve({kinds:list.map(t=>t.kind)});
    return mutation(s,async()=>{
     for(const t of list)authorized(t.source);
     const r=await provider.subscribe(s.providerId,list.map(t=>({sessionId:t.sessionId,trackName:t.trackName})));
     for(const t of r.tracks)s.mids.add(t.mid);
     for(const t of list)authorized(t.source);
     s.phase='ANSWER_REQUIRED';s.pending=list;
-    return {...view(s),sessionDescription:r.sessionDescription,tracks:r.tracks.map(t=>({mid:t.mid,publicationId:list.find(p=>p.sessionId===t.sessionId&&p.trackName===t.trackName)?.publicationId}))};
+    return {...view(s),...(reservation?{budget:reservation}:{}),sessionDescription:r.sessionDescription,tracks:r.tracks.map(t=>({mid:t.mid,publicationId:list.find(p=>p.sessionId===t.sessionId&&p.trackName===t.trackName)?.publicationId}))};
    });
   }
   if(action==='media.fixture.answer'){

@@ -35,7 +35,10 @@ async function main(){
   const r=await call(stored.replayed);assert.equal(r.status,409);
   const events=await send(stored.alice,A.ROOM_EVENT_READ,{roomId:stored.roomId,afterSequence:0,limit:20});
   assert.ok(events.some(e=>e.payload===stored.payload));
-  console.log('SQLite Durable Object restart: records and replay protection persisted');return;
+  const newSession=await send(stored.alice,'media.fixture.open',stored.binding);
+  assert.equal(newSession.budget.reservedBytes,stored.reserved+12000000);
+  await send(stored.alice,'media.fixture.close',{roomId:stored.roomId,mediaId:newSession.mediaId});
+  console.log('SQLite Durable Object restart: records, replay protection and quota reservations persisted');return;
  }
  const mod=await import(path.join(root,'public/vendor/hush_crypto.js'));const active=new Map();
  globalThis.mlsStorageBridge={writeBytes(ns,k,v){active.set(key(ns,k),Uint8Array.from(v))},readBytes(ns,k){const v=active.get(key(ns,k));return v&&Uint8Array.from(v)},deleteBytes(ns,k){active.delete(key(ns,k))},appendToList(ns,k,v){const id=key(ns,k),l=active.get(id)||[];l.push(Uint8Array.from(v));active.set(id,l)},readList(ns,k){return(active.get(key(ns,k))||[]).map(x=>Uint8Array.from(x))}};
@@ -68,6 +71,7 @@ async function main(){
  const binding={roomId,epoch:0,groupInfoHash:hash(consensusBytes(raw,{groupId:mlsId,epoch:0}))};
  const open=await send(alice,'media.fixture.open',binding);
  assert.equal(open.phase,'NEW');assert.deepEqual(open.relay.iceServers,[]);
+ assert.equal(open.budget.reservedBytes,12000000);assert.equal(open.budget.source,'application-reservations-not-provider-usage');
  const mb={roomId,mediaId:open.mediaId};
  await send(bob,'media.fixture.open',binding,403);
  const stolen=await call(signed(bob,'media.fixture.list',mb));assert.ok(stolen.status>=400);
@@ -83,7 +87,7 @@ async function main(){
  // Media remains explicitly unavailable, no hidden plaintext fallback.
  await send(alice,A.ROOM_LIVEKIT_TOKEN,{roomId},422);
  const replayed=signed(alice,A.GROUP_LIST,{});assert.equal((await call(replayed)).status,200);
- fs.writeFileSync(stateFile,JSON.stringify({alice:{id:alice.id,privateKey:alice.privateKey},groupId,roomId,payload,replayed}),{mode:0o600,flag:'wx'});
+ fs.writeFileSync(stateFile,JSON.stringify({alice:{id:alice.id,privateKey:alice.privateKey},groupId,roomId,payload,replayed,binding,reserved:open.budget.reservedBytes}),{mode:0o600,flag:'wx'});
  console.log('Cloudflare local workerd: signed registration, replay, real MLS group and ciphertext, enrollment, room isolation, media deny passed');
 }
 main().catch(e=>{console.error('Local Worker integration failed:',e.message);process.exitCode=1;});

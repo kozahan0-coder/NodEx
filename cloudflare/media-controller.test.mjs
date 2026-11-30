@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {createMediaController} from './media-controller.mjs';
 import {fixtureProvider} from './fixture-provider.mjs';
 const id=(p,c)=>p+'_'+c.repeat(24),A=id('dev','A'),B=id('dev','B'),C=id('dev','C'),R=id('room','R'),X=id('room','X'),H='H'.repeat(43);
-function setup(){
+function setup(budget=null){
  let clock=1000000,epoch=1,pending=false,revoked=false,role='member',otherRoom=false;
  const now=()=>clock,provider=fixtureProvider(now);
  const repository={
@@ -13,7 +13,7 @@ function setup(){
   },
   roomStatus(roomId){return {pendingCommit:null,members:(roomId===R?[A,B]:[C]).map(deviceId=>({deviceId,state:'ACTIVE',revoked:false}))};}
  };
- const c=createMediaController(repository,provider,{now});
+ const c=createMediaController(repository,provider,{now,budget});
  const send=(d,a,b)=>c.dispatch(d,'media.fixture.'+a,b);
  const open=(d,r=R)=>send(d,'open',{roomId:r,epoch,groupInfoHash:H});
  const payload=(s,extra={})=>({roomId:s.roomId,mediaId:s.mediaId,...extra});
@@ -62,4 +62,9 @@ test('valid renew extends lease but not after expiry, one session per device, no
  await assert.rejects(f.send(A,'publish',f.payload(a,{providerId:'attacker',offer:{},tracks:[{kind:'mic',mid:'0'}]})));
  f.advance(10000);const renew=await f.send(A,'renew',f.payload(a,{epoch:1,groupInfoHash:H}));assert.ok(renew.leaseExpiresAt>a.leaseExpiresAt);
  f.advance(12000);await assert.rejects(f.send(A,'renew',f.payload(a,{epoch:1,groupInfoHash:H})));
+});
+
+test('admission denied before provider call when budget exhausted',async()=>{
+ const f=setup({reserve(){throw Error('budget limit');},status(){return {level:'stop'};}});
+ await assert.rejects(f.open(A),/budget limit/);assert.equal(f.provider.events.length,0);assert.equal(f.c.stats().sessions,0);
 });
