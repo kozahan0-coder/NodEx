@@ -40,11 +40,12 @@ export function inspectRelayStats(stats){
 export function createRealtimeClient({command,binding,deviceId,sealDescriptor,openDescriptor,installSender,installReceiver,onTrack,onClosed=()=>{},assertBinding,now=Date.now,peerFactory=c=>new RTCPeerConnection(c),codecCaps=k=>RTCRtpSender.getCapabilities(k).codecs,actionPrefix='media.realtime.'}){
  if(!opaque(binding?.roomId,'room')||!opaque(deviceId,'dev')||!Number.isSafeInteger(binding.epoch)||binding.epoch<0||!/^[A-Za-z0-9_-]{43}$/.test(binding.groupInfoHash)||[command,sealDescriptor,openDescriptor,installSender,installReceiver,assertBinding,onTrack].some(f=>typeof f!=='function'))throw Error('Secure media dependencies required');
  const bound=Object.freeze({...binding}),aborter=new AbortController(),local=new Set(),remote=new Set(),received=new Set(),transforms=new Set(),expected=new Map();
- let pc=null,id=null,deadline=0,closing=false,started=false,queue=Promise.resolve(),timer=null,watchdog=null,routePending=false;
+ let pc=null,id=null,deadline=0,closing=false,started=false,queue=Promise.resolve(),timer=null,watchdog=null,routePending=false,renewPending=false;
+ const pendingTracks=[];
  const serial=fn=>{const p=queue.then(fn);queue=p.catch(()=>{});return p;};
  const live=()=>{if(closing||aborter.signal.aborted||(deadline&&now()>=deadline))throw Error('Media lease expired');assertBinding(bound);};
  function adopt(r){
-  if(!r||!opaque(r.mediaId,'med')||(id&&id!==r.mediaId)||r.roomId!==bound.roomId||r.epoch!==bound.epoch||r.groupInfoHash!==bound.groupInfoHash||!Number.isSafeInteger(r.leaseExpiresAt)||r.leaseExpiresAt<=now()||r.leaseExpiresAt>now()+12500)throw Error('Unverified media lease');
+  if(!r||!opaque(r.mediaId,'med')||(id&&id!==r.mediaId)||r.roomId!==bound.roomId||r.epoch!==bound.epoch||r.groupInfoHash!==bound.groupInfoHash||!Number.isSafeInteger(r.leaseExpiresAt)||r.leaseExpiresAt<=now()||r.leaseExpiresAt>now()+25500)throw Error('Unverified media lease');
   id=r.mediaId;deadline=r.leaseExpiresAt;live();return r;
  }
  async function send(a,b={},opts={}){
@@ -71,8 +72,22 @@ export function createRealtimeClient({command,binding,deviceId,sealDescriptor,op
    // installReceiver is synchronous: set encoded transform BEFORE rendering.
    const transform=installReceiver(e.receiver,p.context,p.auth);if(typeof transform?.close!=='function')throw Error('Receiver transform missing');
    transforms.add(transform);remote.add(e.track);received.add(p.publicationId);
-   onTrack({track:e.track,deviceId:p.context.deviceId,kind:p.context.kind,publicationId:p.publicationId});
+   pendingTracks.push({track:e.track,deviceId:p.context.deviceId,kind:p.context.kind,publicationId:p.publicationId});
   }catch{try{e.track.stop();}catch{}close('unauthenticated incoming track');}
+ }
+ async function confirmRoute(){
+  const until=performance.now()+8000;
+  while(performance.now()<until){
+   live();
+   if(pc.connectionState==='connected'){
+    if(inspectRelayStats(await pc.getStats())>0){
+     live();for(const t of pendingTracks.splice(0))onTrack(t);return;
+    }
+   }
+   if(['failed','closed','disconnected'].includes(pc.connectionState))throw Error('ICE connection failed');
+   await new Promise(r=>setTimeout(r,100));
+  }
+  throw Error('Selected relay connection not established');
  }
  async function start(tracks=[]){
   return serial(async()=>{
@@ -88,7 +103,7 @@ export function createRealtimeClient({command,binding,deviceId,sealDescriptor,op
     pc.addEventListener('track',trackEvent);
     pc.addEventListener('connectionstatechange',()=>{if(['failed','closed','disconnected'].includes(pc.connectionState))close('media route lost');});
     watchdog=setInterval(()=>{try{live();if(pc.connectionState==='connected'&&!routePending){routePending=true;Promise.resolve(pc.getStats()).then(s=>{if(!inspectRelayStats(s))throw Error('Missing selected relay');}).catch(()=>close('relay validation failed')).finally(()=>routePending=false);}}catch{close('lease or membership changed');}},500);
-    timer=setInterval(()=>{if(closing||!id)return;void serial(async()=>{try{adopt(await send('renew',{epoch:bound.epoch,groupInfoHash:bound.groupInfoHash}));}catch{close('lease renewal failed');}});},4000);
+    timer=setInterval(()=>{if(closing||!id||renewPending)return;renewPending=true;void serial(async()=>{try{adopt(await send('renew',{epoch:bound.epoch,groupInfoHash:bound.groupInfoHash}));}catch{close('lease renewal failed');}finally{renewPending=false;}});},4000);
     if(!tracks.length)return {listening:true};
     const publications=[];
     for(const entry of tracks){
@@ -106,7 +121,7 @@ export function createRealtimeClient({command,binding,deviceId,sealDescriptor,op
     await pc.setLocalDescription(await pc.createOffer());await waitGather(pc,aborter.signal);
     const tracksOut=publications.map(p=>{if(!mid(p.t.mid))throw Error('Invalid local MID');return {mid:p.t.mid,kind:p.kind,descriptor:p.descriptor};});
     const r=adopt(await send('publish',{offer:relaySDP(pc.localDescription,'offer'),tracks:tracksOut}));
-    await pc.setRemoteDescription(r.sessionDescription);live();adopt(await send('ready'));return {listening:false};
+    await pc.setRemoteDescription(r.sessionDescription);await confirmRoute();adopt(await send('ready'));return {listening:false};
    }catch(e){return fail(e);}
   });
  }
@@ -137,7 +152,7 @@ export function createRealtimeClient({command,binding,deviceId,sealDescriptor,op
     for(const t of pc.getTransceivers()){const p=expected.get(t.mid);if(p)configure(t,t.receiver.track.kind,p.context.codec);}
     await pc.setLocalDescription(await pc.createAnswer());await waitGather(pc,aborter.signal);
     adopt(await send('answer',{answer:relaySDP(pc.localDescription,'answer')}));
-    adopt(await send('ready'));return wanted.length;
+    await confirmRoute();adopt(await send('ready'));return wanted.length;
    }catch(e){return fail(e);}
   });
  }

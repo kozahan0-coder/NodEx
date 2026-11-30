@@ -20,6 +20,7 @@ function snapshot(repository,deviceId,roomId){
 export function createMediaController(repository,provider,{now=Date.now,random=()=>crypto.randomUUID().replaceAll('-',''),budget=null,journal=null,schedule=null,requireDescriptors=false,actionPrefix='media.fixture.'}={}){
  if(!['media.fixture.','media.realtime.'].includes(actionPrefix))throw Error('Invalid action namespace');
  if(actionPrefix==='media.realtime.'&&(!requireDescriptors||!budget||!journal||!schedule))throw Error('Real media security dependencies required');
+ const leaseMs=actionPrefix==='media.realtime.'?25000:LEASE;
  const sessions=new Map(); let queue=Promise.resolve(),blocked=journal?.blocked()??false;
  const serial=fn=>{const p=queue.then(fn);queue=p.catch(()=>{});return p;};
  function authorized(s){
@@ -83,7 +84,7 @@ export function createMediaController(repository,provider,{now=Date.now,random=(
   }
  }
  function view(s){return {mediaId:s.id,roomId:s.binding.roomId,epoch:s.binding.epoch,groupInfoHash:s.binding.hash,leaseExpiresAt:s.deadline,phase:s.phase};}
- function lease(s){s.deadline=Math.min(now()+LEASE,s.turnDeadline,s.hardDeadline??Infinity);}
+ function lease(s){s.deadline=Math.min(now()+leaseMs,s.turnDeadline,s.hardDeadline??Infinity);}
  async function dispatch(deviceId,action,b){
   await sweep();
   if(typeof action!=='string'||!action.startsWith(actionPrefix))denied();
@@ -93,7 +94,7 @@ export function createMediaController(repository,provider,{now=Date.now,random=(
    if(blocked)conflict();
    const v=binding(deviceId,b);
    if([...sessions.values()].some(s=>s.deviceId===deviceId)||sessions.size>=MAX_SESSIONS||[...sessions.values()].filter(s=>s.binding.roomId===v.roomId).length>=MAX_ROOM)conflict();
-   const s={id:'med_'+random(),deviceId,binding:v,phase:'NEW',deadline:now()+LEASE,turnDeadline:Infinity,hardDeadline:actionPrefix==='media.realtime.'?now()+120000:Infinity,mids:new Set(),tracks:[],pulled:new Set()};
+   const s={id:'med_'+random(),deviceId,binding:v,phase:'NEW',deadline:now()+leaseMs,turnDeadline:Infinity,hardDeadline:actionPrefix==='media.realtime.'?now()+120000:Infinity,mids:new Set(),tracks:[],pulled:new Set()};
    if(sessions.has(s.id))conflict();
    // Reserve before any provider operation. No refund, including uncertain failures.
    const reservation=budget?.reserve({transport:1,...(actionPrefix==='media.realtime.'?{pilot:true}:{})});

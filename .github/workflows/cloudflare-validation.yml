@@ -39,7 +39,7 @@ jobs:
           node --check cloudflare/generated/commands.cjs
           node --test cloudflare/realtime.test.mjs cloudflare/media-controller.test.mjs cloudflare/frame-crypto.test.mjs cloudflare/frame-mls.test.mjs cloudflare/budget.test.mjs cloudflare/media-journal.test.mjs cloudflare/realtime-probe.test.mjs cloudflare/realtime-client.test.mjs cloudflare/media-descriptor.test.mjs cloudflare/media-recovery.test.mjs
           node --test ci/experimental/group-info-regression.test.cjs
-          node --test cloudflare/stage-transport.test.cjs cloudflare/media-permissions.test.cjs cloudflare/quality-policy.test.mjs cloudflare/launch-gate.test.mjs cloudflare/stage-config.test.cjs
+          node --test cloudflare/stage-transport.test.cjs cloudflare/media-permissions.test.cjs cloudflare/worker-dns.test.cjs cloudflare/quality-policy.test.mjs cloudflare/launch-gate.test.mjs cloudflare/stage-config.test.cjs
           python cloudflare/prepare-stage-client.py
           node --check source/kozzychat-v5.0.0-beta.8/public/app.js
       - name: Install pinned local Cloudflare runtime and bundle without deployment
@@ -204,7 +204,7 @@ jobs:
           python ci/apply-mls-state.py
           python cloudflare/prepare-stage-client.py
           python cloudflare/prepare-native-preview.py
-          node --test cloudflare/stage-config.test.cjs cloudflare/stage-transport.test.cjs cloudflare/media-permissions.test.cjs
+          node --test cloudflare/stage-config.test.cjs cloudflare/stage-transport.test.cjs cloudflare/media-permissions.test.cjs cloudflare/worker-dns.test.cjs
           node --check source/kozzychat-v5.0.0-beta.8/desktop/stage-main.cjs
       - name: Prepare Inno Setup
         if: runner.os == 'Windows'

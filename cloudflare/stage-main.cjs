@@ -4,6 +4,7 @@ const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypt
 const {ASSETS}=require('./policy.cjs'),{bounded}=require('./transport.cjs'),{vaultKey}=require('./vault.cjs');
 const {createStageTransport}=require('./stage-transport.cjs'),connections=require('./stage-config.cjs');
 const {createMediaPermissions}=require('./media-permissions.cjs');
+const {createWorkerFetcher}=require('./worker-dns.cjs');
 let win;
 app.setName('KozzyChat Cloudflare Preview');
 const userDir=path.join(app.getPath('appData'),'KozzyChat-Cloudflare-Preview');
@@ -13,10 +14,10 @@ async function choose(){
  const f=await dialog.showOpenDialog({title:'KozzyChat — kaydettiğin bağlantı anahtarını seç',properties:['openFile'],filters:[{name:'Özel bağlantı',extensions:['txt','json']}]});
  if(f.canceled)return null;
  const c=connections.readInvite(f.filePaths[0]);
- const r=await dialog.showMessageBox({type:'warning',title:'Özel deneme sunucusu',message:'Bu adresi güvendiğin sunucu işletmecisiyle doğrula. Bağlantı anahtarın şifreli işletim sistemi kasasına kaydedilecek.',detail:c.origin+'\nMedya yalnız sunucu açıkça izin verirse ve sen onaylarsan etkinleşir. Bağlantı dosyası gizli grup erişim anahtarı içerir.',buttons:['Vazgeç','Bağlan'],defaultId:0,cancelId:0,noLink:true});
+ const r=await dialog.showMessageBox({type:'warning',title:'Özel deneme sunucusu',message:'Bu adresi güvendiğin sunucu işletmecisiyle doğrula. Bağlantı anahtarın şifreli işletim sistemi kasasına kaydedilecek.',detail:c.origin+'\nMedya yalnız sunucu açıkça izin verirse ve sen onaylarsan etkinleşir. Bağlantı dosyası gizli grup erişim anahtarı içerir. Bu KozzyChat adresinin sistem DNS çözümlemesi başarısız olursa Google şifreli DNS kullanılabilir; sohbet ve anahtarlar DNS hizmetine gönderilmez.',buttons:['Vazgeç','Bağlan'],defaultId:0,cancelId:0,noLink:true});
  return r.response===1?c:null;
 }
-function transport(c){return createStageTransport({origin:c.origin,upstream:c.origin,token:c.stageToken,assets:ASSETS,uiDir:path.join(__dirname,'ui'),bounded});}
+function transport(c){return createStageTransport({origin:c.origin,upstream:c.origin,token:c.stageToken,assets:ASSETS,uiDir:path.join(__dirname,'ui'),bounded,fetcher:createWorkerFetcher(c.origin)});}
 async function start(){
  if(process.env.NODE_TLS_REJECT_UNAUTHORIZED==='0')throw Error('TLS disabled');
  connections.requireVault(safeStorage);
