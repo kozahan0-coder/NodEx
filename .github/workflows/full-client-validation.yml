@@ -12,6 +12,9 @@ on:
       - 'kozzychat-v5.0.0-beta.8-validation.zip'
 permissions:
   contents: read
+concurrency:
+  group: full-client-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   full-client:
     runs-on: ubuntu-22.04
@@ -37,6 +40,8 @@ jobs:
           python ci/apply-mls-state.py
           cd source/kozzychat-v5.0.0-beta.8
           node --test test/mls.test.js
+          cd ../..
+          node --test ci/experimental/group-info-regression.test.cjs
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
