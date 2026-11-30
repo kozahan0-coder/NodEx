@@ -1,0 +1,137 @@
+name: Deploy private Cloudflare CHAT-ONLY preview (manual)
+on:
+  workflow_dispatch:
+    inputs:
+      validated_run_id:
+        description: Successful Cloudflare validation run containing both native preview installers
+        required: true
+        type: string
+      worker_name:
+        description: New, unused Worker name in your account
+        required: true
+        default: kozzychat-private-stage
+        type: string
+      confirm:
+        description: Type CHAT_ONLY_FREE_ACCOUNT after reviewing account plan and accepting deployment
+        required: true
+        type: string
+permissions:
+  actions: read
+  contents: read
+concurrency:
+  group: cloudflare-private-preview-deploy
+  cancel-in-progress: false
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: cloudflare-private-preview
+    steps:
+      - name: Require explicit operator confirmation and exact successful build
+        id: reviewed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ inputs.validated_run_id }}
+          CONFIRM: ${{ inputs.confirm }}
+        run: |
+          set -euo pipefail
+          [[ "$CONFIRM" == CHAT_ONLY_FREE_ACCOUNT && "$RUN_ID" =~ ^[0-9]{1,20}$ ]] || exit 1
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" > "$RUNNER_TEMP/reviewed-run.json"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/artifacts?per_page=100" > "$RUNNER_TEMP/reviewed-artifacts.json"
+          python - <<'PY'
+          import json,os,pathlib,re
+          tmp=pathlib.Path(os.environ['RUNNER_TEMP'])
+          r=json.loads((tmp/'reviewed-run.json').read_text())
+          a=json.loads((tmp/'reviewed-artifacts.json').read_text())
+          assert r['path'].split('@')[0]=='.github/workflows/cloudflare-validation.yml'
+          assert r['head_branch']=='main' and r['conclusion']=='success'
+          assert r['head_repository']['full_name']==os.environ['GITHUB_REPOSITORY']
+          assert re.fullmatch('[a-f0-9]{40}',r['head_sha'])
+          names={x['name'] for x in a['artifacts'] if not x['expired']}
+          assert {'cloudflare-chat-preview-ubuntu-24.04','cloudflare-chat-preview-windows-latest'}<=names
+          with open(os.environ['GITHUB_OUTPUT'],'a') as f:f.write('sha='+r['head_sha']+'\n')
+          PY
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.reviewed.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Assemble reviewed Worker with no credentials
+        run: |
+          python - <<'PY'
+          import hashlib,pathlib,zipfile
+          p=pathlib.Path('kozzychat-v5.0.0-beta.8-validation.zip')
+          assert hashlib.sha256(p.read_bytes()).hexdigest()=='bd073155f6acba610e754b11e029a14e783467ccc874ee5722ec9e756a9e6b36'
+          with zipfile.ZipFile(p) as z:
+            for e in z.infolist():
+              n=pathlib.PurePosixPath(e.filename)
+              assert n.parts and n.parts[0]=='kozzychat-v5.0.0-beta.8' and not n.is_absolute() and '..' not in n.parts and '\\' not in e.filename
+              assert (e.external_attr>>16)&0o170000!=0o120000
+            z.extractall('source')
+          PY
+          python ci/apply-mls-state.py
+          python cloudflare/prepare.py
+      - name: Install dependencies and audit before granting cloud credentials
+        working-directory: cloudflare
+        env:
+          WRANGLER_SEND_METRICS: 'false'
+        run: |
+          npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+          npm ci --no-audit --no-fund
+          npm audit --audit-level=high
+          node --test stage-config.test.cjs stage-transport.test.cjs launch-gate.test.mjs
+      - name: Create new chat-only Worker, never overwrite existing instance
+        working-directory: cloudflare
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          STAGING_TOKEN: ${{ secrets.KOZZY_STAGE_TOKEN }}
+          INSTANCE_ACCESS_CODE: ${{ secrets.KOZZY_INSTANCE_ACCESS_CODE }}
+          WORKER_NAME: ${{ inputs.worker_name }}
+          WRANGLER_SEND_METRICS: 'false'
+        run: |
+          set -euo pipefail
+          umask 077
+          S="$(mktemp "$RUNNER_TEMP/kozzy-secret-XXXXXX.json")"
+          export SECRET_FILE="$S"
+          trap 'rm -f "$S" wrangler.launch.json' EXIT
+          node --input-type=module <<'JS'
+          import fs from 'node:fs';
+          const e=process.env;
+          if(!/^[a-f0-9]{32}$/.test(e.CLOUDFLARE_ACCOUNT_ID)||!e.CLOUDFLARE_API_TOKEN||!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(e.WORKER_NAME)||!e.WORKER_NAME.startsWith('kozzychat-')||![e.STAGING_TOKEN,e.INSTANCE_ACCESS_CODE].every(s=>/^[A-Za-z0-9_-]{43,128}$/.test(s||''))||e.STAGING_TOKEN===e.INSTANCE_ACCESS_CODE)throw Error('Missing or invalid deployment secrets');
+          const base='https://api.cloudflare.com/client/v4/accounts/'+e.CLOUDFLARE_ACCOUNT_ID+'/workers';
+          const get=p=>fetch(base+p,{headers:{authorization:'Bearer '+e.CLOUDFLARE_API_TOKEN},redirect:'error',signal:AbortSignal.timeout(15000)});
+          const found=await get('/scripts/'+e.WORKER_NAME);
+          if(found.status!==404)throw Error('Existing Worker or unable to confirm absence: abort');
+          const sub=await get('/subdomain'),data=await sub.json();
+          if(!sub.ok||data.success!==true||! /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(data.result?.subdomain||''))throw Error('Enable workers.dev subdomain in account first');
+          const c=JSON.parse(fs.readFileSync('wrangler.jsonc','utf8'));
+          if(c.workers_dev!==false||c.preview_urls!==false||c.vars?.STAGING_ENABLED!=='0')throw Error('Unexpected base config');
+          c.name=e.WORKER_NAME;c.workers_dev=true;c.preview_urls=false;c.vars={STAGING_ENABLED:'1'};
+          c.secrets={required:['STAGING_TOKEN','INSTANCE_ACCESS_CODE']};
+          fs.writeFileSync('wrangler.launch.json',JSON.stringify(c),{flag:'wx',mode:0o600});
+          fs.writeFileSync(e.SECRET_FILE,JSON.stringify({STAGING_TOKEN:e.STAGING_TOKEN,INSTANCE_ACCESS_CODE:e.INSTANCE_ACCESS_CODE}),{mode:0o600});
+          fs.writeFileSync(e.RUNNER_TEMP+'/kozzy-origin','https://'+e.WORKER_NAME+'.'+data.result.subdomain+'.workers.dev',{mode:0o600});
+          JS
+          # Live deployment is only this manually approved step. No Realtime
+          # credentials, paid-plan upgrades, external services or preview URLs.
+          ./node_modules/.bin/wrangler deploy --config wrangler.launch.json --secrets-file "$S"
+          node --input-type=module <<'JS'
+          import fs from 'node:fs';
+          const origin=fs.readFileSync(process.env.RUNNER_TEMP+'/kozzy-origin','utf8');
+          let verified=false;
+          for(let i=0;i<12;i++){
+            try{
+              const denied=await fetch(origin+'/api/v4/capabilities',{redirect:'error',signal:AbortSignal.timeout(10000)});
+              const ok=await fetch(origin+'/api/v4/capabilities',{headers:{authorization:'Bearer '+process.env.STAGING_TOKEN},redirect:'error',signal:AbortSignal.timeout(10000)});
+              const data=await ok.json();
+              if(denied.status===404&&ok.ok&&data.backend==='cloudflare-durable-object'&&data.mediaActive===false&&data.groupInfoConsensusVersion===1&&data.registrationGate===true){verified=true;break;}
+            }catch{}
+            await new Promise(r=>setTimeout(r,2000));
+          }
+          if(!verified)throw Error('Deployment exists but live capability verification failed; operator must inspect or disable it');
+          fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,'Private CHAT-ONLY Worker: '+origin+'\n\nNo access secrets included. Confirm quota and account plan in Cloudflare dashboard. No live media enabled.\n');
+          JS
