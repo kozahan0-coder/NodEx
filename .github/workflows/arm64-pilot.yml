@@ -125,6 +125,6 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends coturn
-          test "$(dpkg --print-architecture)" = arm64
+          test "$(dpkg --print-architecture)" = "$TARGET_ARCH"
           if [ "$TARGET_ARCH" = arm64 ]; then file /usr/bin/turnserver | grep -i 'ARM aarch64'; else file /usr/bin/turnserver | grep -i 'x86-64'; fi
           echo "Native TURN binary available; public relay networking remains untested."
