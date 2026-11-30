@@ -1,0 +1,69 @@
+import { DurableObject } from 'cloudflare:workers';
+import { makeCommands, Repository } from './generated/commands.cjs';
+import {timingSafeEqual,createHmac} from 'node:crypto';
+
+const headers={'content-type':'application/json; charset=utf-8','cache-control':'no-store','x-content-type-options':'nosniff','referrer-policy':'no-referrer'};
+const json=(body,status=200)=>new Response(JSON.stringify(body),{status,headers});
+const reject=(status=404)=>json({ok:false,error:'Not available'},status);
+function equal(a,b){
+ if(typeof a!=='string'||typeof b!=='string'||b.length<32||a.length!==b.length)return false;
+ const aa=Buffer.from(a),bb=Buffer.from(b);
+ return aa.length===bb.length&&timingSafeEqual(aa,bb);
+}
+function allowed(req,env){return env.STAGING_ENABLED==='1'&&equal(req.headers.get('authorization'),'Bearer '+(env.STAGING_TOKEN||''))&&typeof env.STAGING_TOKEN==='string'&&env.STAGING_TOKEN.length>=32&&typeof env.INSTANCE_ACCESS_CODE==='string'&&env.INSTANCE_ACCESS_CODE.length>=32;}
+async function readBounded(req,limit=1024*1024){
+ if(!req.body)throw Error('Missing body');
+ const declared=req.headers.get('content-length');
+ if(declared!==null&&(!/^\d+$/.test(declared)||Number(declared)>limit))throw Error('Body too large');
+ const reader=req.body.getReader();let size=0;const chunks=[];
+ try{while(true){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>limit){await reader.cancel();throw Error('Body too large');}chunks.push(value);}}
+ finally{reader.releaseLock();}
+ return JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks)));
+}
+export class KozzyState extends DurableObject {
+ constructor(ctx,env){
+  super(ctx,env);this.ctx=ctx;this.env=env;this.commands=null;
+  this.buckets=new Map();this.minute=-1;
+ }
+ init(){
+  if(this.commands)return;
+  // SQLite protocol marker, deliberately different from node:sqlite PRAGMA user_version.
+  this.ctx.storage.transactionSync(()=>{
+   const sql=this.ctx.storage.sql;
+   sql.exec('CREATE TABLE IF NOT EXISTS kozzy_protocol(version INTEGER PRIMARY KEY CHECK(version=1)) STRICT');
+   sql.exec('INSERT OR IGNORE INTO kozzy_protocol VALUES (1)');
+  });
+  this.repository=new Repository({storage:this.ctx.storage,auditRetentionHours:24});
+  this.commands=makeCommands(this.repository,{instanceAccessCode:this.env.INSTANCE_ACCESS_CODE,maxDevices:32,maxGroups:8,maxGroupMembers:8,maxRoomsPerGroup:8,maxRoomEvents:5000,maxEventBytes:524288});
+ }
+ async fetch(req){
+  if(!allowed(req,this.env))return reject();
+  const p=new URL(req.url);
+  if(p.search||p.hash)return reject();
+  if(req.method==='GET'&&p.pathname==='/healthz')return json({ok:true,mode:'private-staging',mediaActive:false});
+  if(req.method!=='POST'||p.pathname!=='/api/v4/commands')return reject();
+  if(!/^application\/json(?:;|$)/i.test(req.headers.get('content-type')||''))return reject(415);
+  // Bounded stage-only rate limit. In-memory counters may reset on eviction,
+  // so never advertise this as public abuse protection.
+  const now=Date.now(),minute=Math.floor(now/60000);
+  if(minute!==this.minute){this.minute=minute;this.buckets.clear();}
+  const ip=req.headers.get('cf-connecting-ip')||'stage';
+  const key=createHmac('sha256',this.env.STAGING_TOKEN).update(minute+':'+ip).digest('hex');
+  if(!this.buckets.has(key)&&this.buckets.size>=256)return reject(429);
+  const n=(this.buckets.get(key)||0)+1;this.buckets.set(key,n);if(n>180)return reject(429);
+  try{
+   const command=await readBounded(req);
+   this.init();
+   const result=this.commands(command,Date.now());
+   return json(result.body,result.status);
+  }catch{return reject(400);}
+ }
+}
+export default {
+ async fetch(req,env){
+  if(!allowed(req,env))return reject();
+  // Single instance for transactionally consistent membership/replay state.
+  // No caller-supplied Durable Object ID or SQL.
+  return env.STATE.get(env.STATE.idFromName('kozzy-private-stage-v1')).fetch(req);
+ }
+};
