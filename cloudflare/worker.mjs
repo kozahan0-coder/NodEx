@@ -85,7 +85,11 @@ export class KozzyState extends DurableObject {
   const p=new URL(req.url);
   if(p.search||p.hash)return reject();
   if(req.method==='GET'&&p.pathname==='/healthz')return json({ok:true,mode:'private-staging',mediaActive:false});
-  if(req.method==='GET'&&p.pathname==='/api/v4/capabilities')return json({ok:true,mode:'private-staging',backend:'cloudflare-durable-object',protocolVersion:4,groupInfoConsensusVersion:1,metadataPolicyVersion:1,mlsActive:true,failClosed:true,registrationGate:true,mediaActive:false,pollingMode:'bounded-short-poll'});
+  if(req.method==='GET'&&p.pathname==='/api/v4/capabilities'){
+   let mediaActive=false;
+   if(liveMediaEnabled(this.env))try{this.init(false);mediaActive=!!this.realtimeMedia&&!this.realtimeMedia.stats().blocked;}catch{}
+   return json({ok:true,mode:'private-staging',backend:'cloudflare-durable-object',protocolVersion:4,groupInfoConsensusVersion:1,metadataPolicyVersion:1,mlsActive:true,failClosed:true,registrationGate:true,mediaActive,...(mediaActive?{realtimeProtocol:1,mediaPilot:true}:{}),pollingMode:'bounded-short-poll'});
+  }
   // Separately enabled, owner-only, one diagnostic attempt per UTC day. No
   // SDP, media packets, secret disclosure, or persistent activation of media.
   if(req.method==='POST'&&p.pathname==='/api/v4/operator/realtime-probe'){

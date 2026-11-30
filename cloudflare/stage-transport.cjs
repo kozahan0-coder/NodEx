@@ -7,8 +7,11 @@ function createStageTransport({origin,upstream,token,assets,uiDir,bounded,fetche
  const endpoint=x=>{const u=new URL(x);if(u.protocol!=='https:'||u.username||u.password||u.pathname!=='/'||u.search||u.hash||u.origin!==x)throw Error('Canonical HTTPS origin required');return u.origin;};
  endpoint(origin);endpoint(upstream);
  if(typeof token!=='string'||! /^[a-zA-Z0-9_-]{32,128}$/.test(token))throw Error('Invalid stage credential');
- const csp="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data: blob:; media-src 'none'; connect-src 'self'; worker-src 'self'; object-src 'none'; frame-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
- const headers=type=>({'content-type':type,'content-security-policy':csp,'x-content-type-options':'nosniff','cache-control':'no-store','referrer-policy':'no-referrer','permissions-policy':'camera=(), microphone=(), display-capture=(), geolocation=()','cross-origin-resource-policy':'same-origin'});
+ let verified=false,media=false;
+ const mediaAllowed=()=>verified&&media;
+ const mediaActions=new Set(['open','renew','publish','ready','list','subscribe','answer','close'].map(x=>'media.realtime.'+x));
+ const csp=()=>"default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data: blob:; media-src "+(mediaAllowed()?"'self' blob:":"'none'")+"; connect-src 'self'; worker-src 'self'; object-src 'none'; frame-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
+ const headers=type=>({'content-type':type,'content-security-policy':csp(),'x-content-type-options':'nosniff','cache-control':'no-store','referrer-policy':'no-referrer','permissions-policy':mediaAllowed()?'camera=(), microphone=(self), display-capture=(self), geolocation=()':'camera=(), microphone=(), display-capture=(), geolocation=()','cross-origin-resource-policy':'same-origin'});
  const json=(body,status=200)=>new Response(JSON.stringify(body),{status,headers:headers('application/json; charset=utf-8')});
  const mime={html:'text/html; charset=utf-8',css:'text/css; charset=utf-8',js:'text/javascript; charset=utf-8',mjs:'text/javascript; charset=utf-8',svg:'image/svg+xml',wasm:'application/wasm'};
  function classify(url,method){
@@ -28,11 +31,10 @@ function createStageTransport({origin,upstream,token,assets,uiDir,bounded,fetche
   }catch{return false;}
  }
  function capability(v){
-  if(!v||v.ok!==true||v.mode!=='private-staging'||v.backend!=='cloudflare-durable-object'||v.protocolVersion!==4||v.groupInfoConsensusVersion!==1||v.metadataPolicyVersion!==1||v.mlsActive!==true||v.failClosed!==true||v.registrationGate!==true||v.mediaActive!==false||v.pollingMode!=='bounded-short-poll')throw Error('Incompatible staging capabilities');
+  if(!v||v.ok!==true||v.mode!=='private-staging'||v.backend!=='cloudflare-durable-object'||v.protocolVersion!==4||v.groupInfoConsensusVersion!==1||v.metadataPolicyVersion!==1||v.mlsActive!==true||v.failClosed!==true||v.registrationGate!==true||!(v.mediaActive===false||(v.mediaActive===true&&v.realtimeProtocol===1&&v.mediaPilot===true))||v.pollingMode!=='bounded-short-poll')throw Error('Incompatible staging capabilities');
   // Whitelist, do not expose arbitrary server fields.
-  return {ok:true,mode:v.mode,backend:v.backend,protocolVersion:4,groupInfoConsensusVersion:1,metadataPolicyVersion:1,mlsActive:true,failClosed:true,registrationGate:true,mediaActive:false,pollingMode:v.pollingMode,appVersion:'Cloudflare özel deneme'};
+  return {ok:true,mode:v.mode,backend:v.backend,protocolVersion:4,groupInfoConsensusVersion:1,metadataPolicyVersion:1,mlsActive:true,failClosed:true,registrationGate:true,mediaActive:v.mediaActive,...(v.mediaActive?{realtimeProtocol:1,mediaPilot:true}:{}),pollingMode:v.pollingMode,appVersion:'Cloudflare özel deneme'};
  }
- let verified=false;
  async function handler(req){
   // Fragments are local navigation data, not part of an upstream request.
   const rule=req.method==='GET'&&navigation(req.url)?classify(origin+'/',req.method):classify(req.url,req.method);
@@ -48,19 +50,19 @@ function createStageTransport({origin,upstream,token,assets,uiDir,bounded,fetche
     const body=await bounded(req.body,1024*1024);
     const command=JSON.parse(body.toString('utf8'));
     // No media access, fixture commands, proxying or arbitrary provider actions.
-    if(typeof command?.action!=='string'||command.action.startsWith('media.')||command.action==='room.livekitToken')return json({ok:false,error:'Medya bu denemede kapalı.'},403);
+    if(typeof command?.action!=='string'||(command.action.startsWith('media.')&&!(mediaAllowed()&&mediaActions.has(command.action)))||command.action==='room.livekitToken')return json({ok:false,error:'Medya bu denemede kapalı.'},403);
     init.body=body;init.headers['content-type']='application/json';
-   }else verified=false;
+   }else {verified=false;media=false;}
    const res=await fetcher(upstream+rule.path,init);
    if(!/^application\/json(?:\s*;|$)/i.test(res.headers.get('content-type')||''))throw Error('Non-JSON');
    const data=JSON.parse((await bounded(res.body,4*1024*1024)).toString('utf8'));
    if(req.method==='GET'){
     if(!res.ok)throw Error('Stage unavailable');
-    const cap=capability(data);verified=true;return json(cap);
+    const cap=capability(data);media=cap.mediaActive===true;verified=true;return json(cap);
    }
    return json(data,res.status);
-  }catch{verified=false;return json({ok:false,error:'Özel deneme sunucusu doğrulanamadı.'},502);}
+  }catch{verified=false;media=false;return json({ok:false,error:'Özel deneme sunucusu doğrulanamadı.'},502);}
  }
- return Object.freeze({classify,handler,navigation});
+ return Object.freeze({classify,handler,navigation,mediaAllowed});
 }
 module.exports={createStageTransport};

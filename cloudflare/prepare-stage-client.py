@@ -34,7 +34,8 @@ replace("  state.roomStatus = status;","  state.roomStatus = status;\n  if(state
 replace("event.kind === 'mls.commit' && (state.room || mediaConnecting)","event.kind === 'mls.commit' && (state.room || state.cfMedia || mediaConnecting)")
 replace("  if (state.room && !enabled)","  if ((state.room || state.cfMedia) && !enabled)")
 replace("state.capabilities.mediaActive!==false","(state.capabilities.mediaActive!==false && !(state.capabilities.mediaActive===true&&state.capabilities.realtimeProtocol===1))")
-s=s.replace("initialize().catch((error)=>","initialize().catch((error)=>") # keep existing initialization
+replace('function updateControls(){','function updateControls(){\n  if(state.cfMedia)return;')
+replace("(state.room ? 'Görüşmedesin' : 'Görüşmeye bağlan')","((state.room||state.cfMedia) ? 'Görüşmedesin' : 'Görüşmeye bağlan')")
 s=s+"\n"+Path('cloudflare/realtime-overlay.js').read_text(encoding='utf8')
 p.write_text(s,encoding='utf8')
 

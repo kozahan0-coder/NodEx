@@ -34,3 +34,14 @@ test('only exact root invitation navigation may carry a fragment; API and foreig
  assert.equal(t.classify(origin+'/'+h,'GET'),null);
  for(const u of [origin+'/api/v4/commands'+h,origin+'/?x=1'+h,'https://evil.example/'+h,origin+'/#quick=bad',origin+'/#unknown=abc'])assert.equal(t.navigation(u),false);
 });
+
+test('explicit compatible pilot enables only enumerated real commands, revocation fails closed',async()=>{
+ let active=true,calls=[];
+ const t=createStageTransport({origin,upstream,token,assets:{},uiDir:'.',bounded,fetcher:async(url,init)=>{calls.push(url);return json(url.endsWith('capabilities')?{...caps,mediaActive:active,...(active?{realtimeProtocol:1,mediaPilot:true}:{})}:{ok:true});}});
+ const get=()=>t.handler(new Request(origin+'/api/v4/capabilities'));
+ const post=action=>t.handler(new Request(origin+'/api/v4/commands',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({action})}));
+ assert.equal(t.mediaAllowed(),false);await get();assert.equal(t.mediaAllowed(),true);
+ assert.equal((await post('media.realtime.open')).status,200);
+ for(const a of ['media.fixture.open','media.realtime.unknown','room.livekitToken'])assert.equal((await post(a)).status,403);
+ active=false;await get();assert.equal(t.mediaAllowed(),false);assert.equal((await post('media.realtime.open')).status,403);assert.equal((await post('group.list')).status,200);
+});

@@ -2,7 +2,7 @@ from pathlib import Path
 import json, shutil
 root=Path('source/kozzychat-v5.0.0-beta.8')
 desktop=root/'desktop'
-for f in ('stage-main.cjs','stage-config.cjs','stage-transport.cjs'):
+for f in ('stage-main.cjs','stage-config.cjs','stage-transport.cjs','media-permissions.cjs'):
     shutil.copyfile(Path('cloudflare')/f,desktop/f)
 p=desktop/'package.json'
 data=json.loads(p.read_text())

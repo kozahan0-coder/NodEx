@@ -1,8 +1,9 @@
 'use strict';
-const {app,BrowserWindow,session,dialog,Menu,ipcMain,safeStorage,clipboard}=require('electron');
+const {app,BrowserWindow,session,dialog,desktopCapturer,Menu,ipcMain,safeStorage,clipboard}=require('electron');
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const {ASSETS}=require('./policy.cjs'),{bounded}=require('./transport.cjs'),{vaultKey}=require('./vault.cjs');
 const {createStageTransport}=require('./stage-transport.cjs'),connections=require('./stage-config.cjs');
+const {createMediaPermissions}=require('./media-permissions.cjs');
 let win;
 app.setName('KozzyChat Cloudflare Preview');
 const userDir=path.join(app.getPath('appData'),'KozzyChat-Cloudflare-Preview');
@@ -12,7 +13,7 @@ async function choose(){
  const f=await dialog.showOpenDialog({title:'KozzyChat — kaydettiğin bağlantı anahtarını seç',properties:['openFile'],filters:[{name:'Özel bağlantı',extensions:['txt','json']}]});
  if(f.canceled)return null;
  const c=connections.readInvite(f.filePaths[0]);
- const r=await dialog.showMessageBox({type:'warning',title:'Özel deneme sunucusu',message:'Bu adresi güvendiğin sunucu işletmecisiyle doğrula. Bağlantı anahtarın şifreli işletim sistemi kasasına kaydedilecek.',detail:c.origin+'\nYalnız şifreli metin sohbeti açıktır. Ses ve ekran paylaşımı kapalıdır. Bağlantı dosyası gizli grup erişim anahtarı içerir.',buttons:['Vazgeç','Bağlan'],defaultId:0,cancelId:0,noLink:true});
+ const r=await dialog.showMessageBox({type:'warning',title:'Özel deneme sunucusu',message:'Bu adresi güvendiğin sunucu işletmecisiyle doğrula. Bağlantı anahtarın şifreli işletim sistemi kasasına kaydedilecek.',detail:c.origin+'\nMedya yalnız sunucu açıkça izin verirse ve sen onaylarsan etkinleşir. Bağlantı dosyası gizli grup erişim anahtarı içerir.',buttons:['Vazgeç','Bağlan'],defaultId:0,cancelId:0,noLink:true});
  return r.response===1?c:null;
 }
 function transport(c){return createStageTransport({origin:c.origin,upstream:c.origin,token:c.stageToken,assets:ASSETS,uiDir:path.join(__dirname,'ui'),bounded});}
@@ -27,11 +28,13 @@ async function start(){
  const ses=session.fromPartition('persist:kozzy-cf-preview-'+crypto.createHash('sha256').update(origin).digest('hex'));
  ses.protocol.handle('https',req=>stage.handler(req));
  ses.webRequest.onBeforeRequest((d,done)=>{
+  if(stage.mediaAllowed()&&d.url.startsWith('blob:'+origin+'/'))return done({cancel:false});
   const rule=stage.classify(d.url,d.method),nav=d.resourceType==='mainFrame'&&d.method==='GET'&&stage.navigation(d.url);
   done({cancel:!(nav||rule&&(rule.type==='asset'||rule.type==='api'&&d.resourceType==='xhr'))});
  });
- ses.setPermissionRequestHandler((_wc,_p,done)=>done(false));ses.setPermissionCheckHandler(()=>false);
- ses.setDisplayMediaRequestHandler((_req,done)=>done({}));ses.on('will-download',e=>e.preventDefault());
+ const permissions=createMediaPermissions({stage,getWindow:()=>win,dialog,desktopCapturer});
+ ses.setPermissionRequestHandler(permissions.request);ses.setPermissionCheckHandler(permissions.check);
+ ses.setDisplayMediaRequestHandler(permissions.display);ses.on('will-download',e=>e.preventDefault());
  win=new BrowserWindow({width:1280,height:840,minWidth:900,minHeight:600,title:'KozzyChat — Cloudflare özel sohbet önizlemesi',webPreferences:{session:ses,preload:path.join(__dirname,'preload.cjs'),sandbox:true,contextIsolation:true,nodeIntegration:false,nodeIntegrationInWorker:false,nodeIntegrationInSubFrames:false,webSecurity:true,allowRunningInsecureContent:false,webviewTag:false,devTools:false,backgroundThrottling:false}});
  const wc=win.webContents;
  ipcMain.handle('kozzy:vault-key',(e,profile,create)=>{
@@ -51,7 +54,7 @@ async function start(){
   })},
   {label:'Bağlantıyı yeniden dene',click:action(()=>win.loadURL(origin+'/'))},
   {label:'Özel bağlantıyı değiştir…',click:action(async()=>{const next=await choose();if(!next)return;if(!(await transport(next).handler(new Request(next.origin+'/api/v4/capabilities'))).ok)throw Error('Unverified stage');connections.save(configFile(),safeStorage,next);app.relaunch();app.quit();})},
-  {label:'Bu sürüm hakkında',click:action(()=>dialog.showMessageBox(win,{type:'info',message:'Cloudflare özel sohbet önizlemesi',detail:'OpenMLS şifreli sohbet. Ses, ekran paylaşımı ve Realtime kapalı. İmzasız, bağımsız güvenlik denetiminden geçmemiş önizleme.'}))},{role:'quit'}]}]));
+  {label:'Bu sürüm hakkında',click:action(()=>dialog.showMessageBox(win,{type:'info',message:'Cloudflare özel sohbet önizlemesi',detail:'OpenMLS şifreli sohbet. Medya yalnız doğrulanmış pilot yetkisiyle açılır. Linux sistem sesi henüz desteklenmiyor. İmzasız, bağımsız güvenlik denetiminden geçmemiş önizleme.'}))},{role:'quit'}]}]));
  await win.loadURL(origin+'/');
 }
 if(!app.requestSingleInstanceLock())app.quit();else{
