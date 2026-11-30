@@ -7,7 +7,7 @@
   // Consensus fingerprint only, not signature verification.
   // OpenMLS must validate received GroupInfo and MLS commits.
   const domain=new TextEncoder().encode('KozzyChat MLS GroupInfo consensus v1\0');
-  function consensusBytes(input){
+  function consensusBytes(input, binding = null){
     if(!(input instanceof Uint8Array)||input.length<64||input.length>256*1024)throw Error('Invalid GroupInfo size');
     let p=0;
     function take(n){if(!Number.isSafeInteger(n)||n<0||p+n>input.length)throw Error('Truncated GroupInfo');const b=input.subarray(p,p+n);p+=n;return b;}
@@ -20,8 +20,15 @@
       return take(n);
     }
     if(u16()!==1||u16()!==4||u16()!==1||u16()!==0x004d)throw Error('Unsupported GroupInfo version or ciphersuite');
-    if(vector().length!==16)throw Error('Invalid group ID size');
+    const groupId=vector();
+    if(groupId.length!==16)throw Error('Invalid group ID size');
     const epoch=take(8),zeroEpoch=epoch.every(b=>b===0);
+    if(binding!==null){
+      if(!(binding.groupId instanceof Uint8Array)||binding.groupId.length!==16||!groupId.every((b,i)=>b===binding.groupId[i]))throw Error('GroupInfo belongs to another room');
+      if(!Number.isSafeInteger(binding.epoch)||binding.epoch<0)throw Error('Invalid expected epoch');
+      let actual=0n;for(const b of epoch)actual=actual*256n+BigInt(b);
+      if(actual!==BigInt(binding.epoch))throw Error('GroupInfo epoch mismatch');
+    }
     if(vector().length!==32||vector().length!==(zeroEpoch?0:32))throw Error('Invalid group context hash size');
     vector(); // GroupContext extensions
     vector(); // GroupInfo extensions, including tree and external key
