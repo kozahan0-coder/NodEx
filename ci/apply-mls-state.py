@@ -11,8 +11,8 @@ def replace(rel,old,new,count=1):
     assert s.count(old)==count, 'Unexpected source: '+rel+' '+old
     p.write_text(s.replace(old,new),encoding='utf-8')
 replace('server.js',"const APP_VERSION", "const {consensusBytes}=require('./public/group-info-state.js');\nconst APP_VERSION")
-replace('server.js','const groupInfoHash = sha256Base64url(groupInfoBytes);','const groupInfoHash = sha256Base64url(consensusBytes(groupInfoBytes));')
-replace('server.js',"const hash = sha256Base64url(bytes); if (body.groupInfoHash", "const hash = sha256Base64url(consensusBytes(bytes)); if (body.groupInfoHash")
+replace('server.js','const groupInfoHash = sha256Base64url(groupInfoBytes);','const groupInfoHash = sha256Base64url(consensusBytes(groupInfoBytes, {groupId:crypto.createHash("sha256").update("kozzychat-v4-room:"+body.roomId).digest().subarray(0,16),epoch:0}));')
+replace('server.js',"const hash = sha256Base64url(bytes); if (body.groupInfoHash", 'const hash = sha256Base64url(consensusBytes(bytes, {groupId:crypto.createHash("sha256").update("kozzychat-v4-room:"+body.roomId).digest().subarray(0,16),epoch:Number(body.epoch)})); if (body.groupInfoHash')
 replace('server.js','    networkPolicyVersion: 1,','    networkPolicyVersion: 1,\n    groupInfoConsensusVersion: 1,')
 replace('desktop/policy.cjs',"'/app.js':'app.js',","'/app.js':'app.js','/group-info-state.js':'group-info-state.js',")
 replace('public/crypto-worker.js',"import '/profile-scope.js';","import '/profile-scope.js';\nimport '/group-info-state.js';")
