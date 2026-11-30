@@ -45,4 +45,33 @@ function prepare(state,entries,invite=null,now=Date.now()){
  }
  return next;
 }
-module.exports={catalog,parseInvite,prepare};
+
+ // Resolve exactly one trusted destination, without probing unrelated servers.
+ // Never save, navigate, or include the secret in a network probe here.
+async function resolveInvite(state,entries,raw,{confirm,probe,now=Date.now}={}){
+ if(typeof confirm!=='function'||typeof probe!=='function')throw Error('Missing connection authorization');
+ const at=now(),invite=parseInvite(raw,at);
+ let next=directory.normalize(state);
+ const offered=entries.find(e=>e.origin===invite.origin);
+ let stored=next.profiles.find(p=>p.origin===invite.origin);
+ if(offered){
+  if(stored?.fingerprint && stored.fingerprint!==offered.expected)throw Error('Operator key conflict');
+  // A newer, already trusted descriptor must not be downgraded by a bundled catalog.
+  if(!stored?.descriptor||offered.descriptor.issuedAt>stored.descriptor.issuedAt){
+   next=directory.importDescriptor(next,offered.descriptor,offered.expected,at);
+   stored=next.profiles.find(p=>p.origin===invite.origin);
+  }
+ }
+ if(!stored?.descriptor)throw Error('Invitation server is not trusted');
+ const selected=directory.select(next,stored.id,at);
+ if(!await confirm({name:selected.profile.name,origin:selected.config.origin,kind:invite.kind}))return null;
+ // Revalidate expiry after the human confirmation and before making a request.
+ parseInvite(raw,now());
+ const checked=directory.select(selected.state,stored.id,now());
+ if(await probe(checked.config)!==true)throw Error('Invitation server unreachable or incompatible');
+ // No fallback or retry against another destination.
+ parseInvite(raw,now());
+ directory.select(checked.state,stored.id,now());
+ return {...checked,launchHash:invite.hash};
+}
+module.exports={catalog,parseInvite,prepare,resolveInvite};
