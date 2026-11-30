@@ -1,0 +1,90 @@
+name: KozzyChat Cloudflare migration validation
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'cloudflare/**'
+      - '.github/workflows/cloudflare-validation.yml'
+permissions:
+  contents: read
+concurrency:
+  group: cloudflare-validation
+  cancel-in-progress: true
+jobs:
+  worker:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Assemble reviewed MLS and state-machine source
+        run: |
+          python - <<'PY'
+          import hashlib, pathlib, zipfile
+          p=pathlib.Path('kozzychat-v5.0.0-beta.8-validation.zip')
+          assert hashlib.sha256(p.read_bytes()).hexdigest()=='bd073155f6acba610e754b11e029a14e783467ccc874ee5722ec9e756a9e6b36'
+          with zipfile.ZipFile(p) as z:
+              for e in z.infolist():
+                  n=pathlib.PurePosixPath(e.filename)
+                  assert n.parts and n.parts[0]=='kozzychat-v5.0.0-beta.8' and not n.is_absolute() and '..' not in n.parts and '\\' not in e.filename
+                  assert (e.external_attr>>16)&0o170000!=0o120000
+              z.extractall('source')
+          PY
+          python ci/apply-mls-state.py
+          python cloudflare/prepare.py
+          node --check cloudflare/generated/commands.cjs
+          node --test cloudflare/realtime.test.mjs
+          node --test ci/experimental/group-info-regression.test.cjs
+      - name: Install pinned local Cloudflare runtime and bundle without deployment
+        working-directory: cloudflare
+        env:
+          WRANGLER_SEND_METRICS: 'false'
+        run: |
+          npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+          npm ci --no-audit --no-fund
+          npm audit --audit-level=high
+          ./node_modules/.bin/wrangler deploy --dry-run --outdir "$RUNNER_TEMP/kozzy-worker-bundle"
+      - name: Real local workerd and persistent SQLite Durable Object
+        shell: bash
+        env:
+          WRANGLER_SEND_METRICS: 'false'
+        run: |
+          set -euo pipefail
+          umask 077
+          export KOZZY_STAGE_TOKEN="$(openssl rand -hex 32)"
+          export KOZZY_STAGE_CODE="$(openssl rand -hex 32)"
+          echo "::add-mask::$KOZZY_STAGE_TOKEN"
+          echo "::add-mask::$KOZZY_STAGE_CODE"
+          T="$(mktemp -d "$RUNNER_TEMP/kozzy-cf-XXXXXX")"
+          export KOZZY_TEST_CLIENT_STATE="$T/client-state.json"
+          PID=""
+          cleanup(){ if [[ -n "$PID" ]]; then kill -- -"$PID" 2>/dev/null || true; wait "$PID" 2>/dev/null || true; fi; rm -f cloudflare/.dev.vars; rm -rf "$T"; }
+          trap cleanup EXIT
+          printf 'STAGING_TOKEN=%s\nINSTANCE_ACCESS_CODE=%s\nSTAGING_ENABLED=1\n' "$KOZZY_STAGE_TOKEN" "$KOZZY_STAGE_CODE" > cloudflare/.dev.vars
+          start(){
+            (cd cloudflare && exec setsid ./node_modules/.bin/wrangler dev --local --ip 127.0.0.1 --port 18787 --persist-to "$T/storage") >"$T/workerd.log" 2>&1 &
+            PID=$!
+            for i in $(seq 1 45); do
+              if curl -fsS -H "Authorization: Bearer $KOZZY_STAGE_TOKEN" http://127.0.0.1:18787/healthz >/dev/null 2>&1; then return; fi
+              if ! kill -0 "$PID" 2>/dev/null; then break; fi
+              sleep 1
+            done
+            echo "Local Worker failed readiness"; tail -40 "$T/workerd.log"; return 1
+          }
+          start
+          node cloudflare/local-integration.cjs
+          kill -- -"$PID"; wait "$PID" || true; PID=""
+          start
+          node cloudflare/local-integration.cjs restart
+          echo "No Cloudflare account, live SFU/TURN traffic, or paid resources used."
+      - name: Preserve dependency lock for reproducibility
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cloudflare-test-dependency-lock
+          path: cloudflare/package-lock.json
+          if-no-files-found: warn
