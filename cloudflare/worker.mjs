@@ -4,6 +4,7 @@ import {timingSafeEqual,createHmac} from 'node:crypto';
 import {createMediaController} from './media-controller.mjs';
 import {fixtureProvider} from './fixture-provider.mjs';
 import {createBudget} from './budget.mjs';
+import {createMediaJournal} from './media-journal.mjs';
 
 const headers={'content-type':'application/json; charset=utf-8','cache-control':'no-store','x-content-type-options':'nosniff','referrer-policy':'no-referrer'};
 const json=(body,status=200)=>new Response(JSON.stringify(body),{status,headers});
@@ -39,8 +40,18 @@ export class KozzyState extends DurableObject {
   this.repository=new Repository({storage:this.ctx.storage,auditRetentionHours:24});
   // Never instantiate the real Realtime provider or return usable ICE credentials.
   this.budget=createBudget(this.ctx.storage);
-  const fixtureMedia=localFixture?createMediaController(this.repository,fixtureProvider(),{budget:this.budget}):null;
+  const schedule=async at=>{const current=await this.ctx.storage.getAlarm();if(current===null||at<current)await this.ctx.storage.setAlarm(at);};
+  const fixtureMedia=localFixture?createMediaController(this.repository,fixtureProvider(),{budget:this.budget,journal:createMediaJournal(this.ctx.storage),schedule}):null;
+  this.fixtureMedia=fixtureMedia;
   this.commands=makeCommands(this.repository,{fixtureMedia,localFixtureDiagnostics:this.env.LOCAL_FIXTURE_DIAGNOSTICS==='1',instanceAccessCode:this.env.INSTANCE_ACCESS_CODE,maxDevices:32,maxGroups:8,maxGroupMembers:8,maxRoomsPerGroup:8,maxRoomEvents:5000,maxEventBytes:524288});
+ }
+ async alarm(){
+  // Local fake provider only. Production never creates media alarms.
+  if(this.env.LOCAL_FIXTURE_DIAGNOSTICS!=='1'||this.env.LOCAL_MEDIA_FIXTURE!=='1')return;
+  this.init(true);
+  await this.fixtureMedia?.sweep();
+  const at=this.fixtureMedia?.nextDeadline();
+  if(at!=null)await this.ctx.storage.setAlarm(Math.max(Date.now()+1,at));
  }
  async fetch(req){
   if(!allowed(req,this.env))return reject();

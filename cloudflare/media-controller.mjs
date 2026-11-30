@@ -17,8 +17,8 @@ function snapshot(repository,deviceId,roomId){
  if(new Set(ids).size!==ids.length||ids.length>MAX_ROOM)denied();
  return {roomId,epoch:room.currentEpoch,hash:room.groupInfoHash,role:member.role,members:JSON.stringify(ids)};
 }
-export function createMediaController(repository,provider,{now=Date.now,random=()=>crypto.randomUUID().replaceAll('-',''),budget=null}={}){
- const sessions=new Map(); let queue=Promise.resolve(),blocked=false;
+export function createMediaController(repository,provider,{now=Date.now,random=()=>crypto.randomUUID().replaceAll('-',''),budget=null,journal=null,schedule=null}={}){
+ const sessions=new Map(); let queue=Promise.resolve(),blocked=journal?.blocked()??false;
  const serial=fn=>{const p=queue.then(fn);queue=p.catch(()=>{});return p;};
  function authorized(s){
   if(now()>=s.deadline||!eq(s.binding,snapshot(repository,s.deviceId,s.binding.roomId)))conflict();
@@ -36,28 +36,40 @@ export function createMediaController(repository,provider,{now=Date.now,random=(
  function visible(s){
   return [...sessions.values()].filter(p=>p!==s&&p.phase==='READY'&&p.binding.roomId===s.binding.roomId&&p.binding.epoch===s.binding.epoch&&p.binding.hash===s.binding.hash&&p.binding.members===s.binding.members).filter(p=>{try{authorized(p);return true;}catch{return false;}});
  }
- async function retire(s){
+ async function retire(s,uncertain=false){
+  if(!sessions.has(s.id))return;
   sessions.delete(s.id);s.phase='RETIRED';
-  if(!s.providerId||!s.mids.size)return;
-  try{await provider.forceClose(s.providerId,[...s.mids]);}
-  catch{blocked=true;throw Error('Media cleanup unconfirmed');}
+  // Retire subscribers too: a removed publisher must not leave orphaned pulls.
+  const dependents=[...sessions.values()].filter(p=>p.pending?.some(t=>t.source===s)||s.tracks.some(t=>p.pulled.has(t.publicationId)));
+  let failed=false;
+  try{
+   if(uncertain)journal?.uncertain(s);else journal?.begin(s);
+   if(s.providerId&&s.mids.size)await provider.forceClose(s.providerId,[...s.mids]);
+   if(!uncertain)journal?.closed(s);
+  }catch{failed=true;blocked=true;journal?.uncertain(s);}
+  for(const p of dependents){try{await retire(p);}catch{failed=true;}}
+  if(failed)throw Error('Media cleanup unconfirmed');
  }
  async function sweep(){
   for(const s of [...sessions.values()]){
+   if(!sessions.has(s.id))continue;
    try{authorized(s);}catch{await retire(s);}
   }
  }
  async function mutation(s,fn){
   try{
    authorized(s);
+   journal?.begin(s);
+   await schedule?.(s.deadline);
    const r=await fn();
    authorized(s);
+   journal?.complete(s);
    return r;
   }catch(e){
    // Unknown remote mutations are never repeated automatically.
    // Known tracks are closed; block new sessions if cleanup may be incomplete.
    blocked=true;
-   try{await retire(s);}catch{}
+   try{await retire(s,true);}catch{}
    throw e;
   }
  }
@@ -76,7 +88,7 @@ export function createMediaController(repository,provider,{now=Date.now,random=(
    const reservation=budget?.reserve({transport:1});
    sessions.set(s.id,s);
    return mutation(s,async()=>{
-    const created=await provider.newSession();s.providerId=created.sessionId;
+    const created=await provider.newSession();s.providerId=created.sessionId;journal?.begin(s);
     authorized(s);
     const turn=await provider.turnCredentials();
     if(turn.iceTransportPolicy!=='relay'||turn.provider!=='cloudflare'||!Number.isSafeInteger(turn.expiresAt))denied();
@@ -93,7 +105,7 @@ export function createMediaController(repository,provider,{now=Date.now,random=(
   if(blocked)conflict();
   const s=find(deviceId,b);
   if(action==='media.fixture.renew'){
-   exact(b,['roomId','mediaId','epoch','groupInfoHash']);binding(deviceId,b);lease(s);authorized(s);return view(s);
+   exact(b,['roomId','mediaId','epoch','groupInfoHash']);binding(deviceId,b);lease(s);authorized(s);await schedule?.(s.deadline);return view(s);
   }
   if(action==='media.fixture.publish'){
    exact(b,['roomId','mediaId','offer','tracks']);
@@ -108,6 +120,7 @@ export function createMediaController(repository,provider,{now=Date.now,random=(
    });
    return mutation(s,async()=>{
     for(const t of local)s.mids.add(t.mid);
+    journal?.begin(s);
     const r=await provider.publish(s.providerId,b.offer,local);
     s.tracks=local.map(t=>({...t,publicationId:'pub_'+random()}));
     s.phase='APPLY_ANSWER';
@@ -133,6 +146,7 @@ export function createMediaController(repository,provider,{now=Date.now,random=(
     for(const t of list)authorized(t.source);
     const r=await provider.subscribe(s.providerId,list.map(t=>({sessionId:t.sessionId,trackName:t.trackName})));
     for(const t of r.tracks)s.mids.add(t.mid);
+    journal?.begin(s);
     for(const t of list)authorized(t.source);
     s.phase='ANSWER_REQUIRED';s.pending=list;
     return {...view(s),...(reservation?{budget:reservation}:{}),sessionDescription:r.sessionDescription,tracks:r.tracks.map(t=>({mid:t.mid,publicationId:list.find(p=>p.sessionId===t.sessionId&&p.trackName===t.trackName)?.publicationId}))};
@@ -150,6 +164,6 @@ export function createMediaController(repository,provider,{now=Date.now,random=(
   }
   denied();
  }
- return Object.freeze({dispatch:(deviceId,action,body)=>serial(()=>dispatch(deviceId,action,body)),sweep:()=>serial(sweep),stats:()=>({sessions:sessions.size,blocked})});
+ return Object.freeze({dispatch:(deviceId,action,body)=>serial(()=>dispatch(deviceId,action,body)),sweep:()=>serial(sweep),nextDeadline:()=>sessions.size?Math.min(...[...sessions.values()].map(s=>s.deadline)):null,stats:()=>({sessions:sessions.size,blocked})});
 }
 export const MEDIA_FIXTURE_ACTIONS=Object.freeze(['open','renew','publish','ready','list','subscribe','answer','close'].map(x=>'media.fixture.'+x));

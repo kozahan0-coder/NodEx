@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {createMediaController} from './media-controller.mjs';
 import {fixtureProvider} from './fixture-provider.mjs';
 const id=(p,c)=>p+'_'+c.repeat(24),A=id('dev','A'),B=id('dev','B'),C=id('dev','C'),R=id('room','R'),X=id('room','X'),H='H'.repeat(43);
-function setup(budget=null){
+function setup(budget=null,journal=null){
  let clock=1000000,epoch=1,pending=false,revoked=false,role='member',otherRoom=false;
  const now=()=>clock,provider=fixtureProvider(now);
  const repository={
@@ -13,7 +13,7 @@ function setup(budget=null){
   },
   roomStatus(roomId){return {pendingCommit:null,members:(roomId===R?[A,B]:[C]).map(deviceId=>({deviceId,state:'ACTIVE',revoked:false}))};}
  };
- const c=createMediaController(repository,provider,{now,budget});
+ const c=createMediaController(repository,provider,{now,budget,journal});
  const send=(d,a,b)=>c.dispatch(d,'media.fixture.'+a,b);
  const open=(d,r=R)=>send(d,'open',{roomId:r,epoch,groupInfoHash:H});
  const payload=(s,extra={})=>({roomId:s.roomId,mediaId:s.mediaId,...extra});
@@ -67,4 +67,17 @@ test('valid renew extends lease but not after expiry, one session per device, no
 test('admission denied before provider call when budget exhausted',async()=>{
  const f=setup({reserve(){throw Error('budget limit');},status(){return {level:'stop'};}});
  await assert.rejects(f.open(A),/budget limit/);assert.equal(f.provider.events.length,0);assert.equal(f.c.stats().sessions,0);
+});
+
+test('closing a publisher retires subscribed peers and closes their known tracks',async()=>{
+ const f=setup(),a=await f.open(A),b=await f.open(B);await f.publish(A,a);await f.publish(B,b);
+ const list=await f.send(B,'list',f.payload(b));
+ await f.send(B,'subscribe',f.payload(b,{publications:[list[0].publicationId]}));
+ await f.send(B,'answer',f.payload(b,{answer:{type:'answer',sdp:'fixture'}}));
+ await f.send(B,'ready',f.payload(b));
+ await f.send(A,'close',f.payload(a));
+ assert.equal(f.c.stats().sessions,0);assert.equal(f.provider.events.filter(e=>e[0]==='close').length,2);
+});
+test('persistent journal admission gate prevents any provider request',async()=>{
+ const f=setup(null,{blocked:()=>true});await assert.rejects(f.open(A));assert.deepEqual(f.provider.events,[]);
 });
