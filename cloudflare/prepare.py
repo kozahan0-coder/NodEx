@@ -14,6 +14,21 @@ repo=(root/'lib/repository.js').read_text(encoding='utf8')
 def replace(s,a,b):
     assert s.count(a)==1, a
     return s.replace(a,b)
+security=(out/'lib/security.js').read_text(encoding='utf8')
+a=security.index('function verifyCommandSignature(')
+b=security.index('\nfunction randomOpaqueId(',a)
+security=security[:a]+"""async function verifyCommandSignature(command, publicJwk) {
+  // WebCrypto ECDSA uses the same 64-byte IEEE P1363 representation.
+  // Reject malformed/unverifiable keys, never relax signature validation.
+  try {
+    const signature=base64urlToBuffer(command.signature);
+    if(signature.length!==64)return false;
+    const key=await globalThis.crypto.subtle.importKey('jwk',canonicalJwk(publicJwk),{name:'ECDSA',namedCurve:'P-256'},false,['verify']);
+    return await globalThis.crypto.subtle.verify({name:'ECDSA',hash:'SHA-256'},key,signature,Buffer.from(canonicalize(commandPayload(command)),'utf8'));
+  } catch {return false;}
+}
+"""+security[b:]
+(out/'lib/security.js').write_text(security,encoding='utf8')
 repo=replace(repo,"const fs = require('node:fs');\nconst path = require('node:path');\nconst { DatabaseSync } = require('node:sqlite');\n","")
 repo=replace(repo,"constructor({ filePath, auditRetentionHours = 24 })","constructor({ storage, auditRetentionHours = 24 })")
 a=repo.index('    fs.mkdirSync(');b=repo.index('    this.migrate();',a)
@@ -55,11 +70,18 @@ span_replace('      case ACTIONS.ROOM_LIVEKIT_TOKEN:', '      default:', """    
       case ACTIONS.ROOM_CLOSE: return repository.closeRoom({roomId:assertId(body.roomId,'room','Oda kimliği'),actorDeviceId:command.deviceId,now});
 """)
 assert 'await ' not in core and 'roomService' not in core
+core=replace(core,'function authenticate(command, now)','async function authenticate(command, now)')
+assert core.count('!verifyCommandSignature(')==2
+core=core.replace('!verifyCommandSignature(','!await verifyCommandSignature(')
 prefix="'use strict';\nconst crypto=require('node:crypto');\n"+imports+"const {opaqueLabel}=require('./lib/metadata');\nconst {consensusBytes}=require('./lib/group-info-state.js');\n"+helpers
 suffix="""
-  return function execute(command, now=Date.now()){
+  return async function execute(command, now=Date.now()){
     try{
-      authenticate(command,now);
+      await authenticate(command,now);
+      // Recheck authorization and timestamp after asynchronous crypto, before synchronous dispatch.
+      now=Date.now(); validateTime(command,now);
+      const current=repository.getDevice(command.deviceId);
+      if(current?.revokedAt || (command.action!==ACTIONS.DEVICE_REGISTER&&!current))throw new AuthorizationError('Cihaz kayıtlı değil veya iptal edilmiş.');
       repository.claimNonce(command.deviceId,command.requestId,command.issuedAt,now,MAX_CLOCK_SKEW_MS+60000);
       return {status:200,body:{ok:true,result:dispatch(command,now)}};
     }catch(error){
