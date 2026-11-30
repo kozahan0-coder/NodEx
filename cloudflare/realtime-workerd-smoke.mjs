@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
-import {Miniflare} from 'miniflare';
+import {Miniflare,convertV4MiniflareOptions} from 'miniflare';
 import {readFileSync} from 'node:fs';
 const config=JSON.parse(readFileSync(new URL('./wrangler.jsonc',import.meta.url),'utf8'));
 const bindings={REALTIME_SFU_APP_ID:'fake_app',REALTIME_SFU_APP_SECRET:'fake-app-secret-0000000000',REALTIME_TURN_KEY_ID:'fake_turn',REALTIME_TURN_API_TOKEN:'fake-turn-secret-000000000'};
 const calls=[];
 const reply=value=>new Response(JSON.stringify(value),{headers:{'content-type':'application/json'}});
 let redirect=false;
-const mf=new Miniflare({
+const mf=new Miniflare(convertV4MiniflareOptions({
  compatibilityDate:config.compatibility_date,compatibilityFlags:config.compatibility_flags,
  modules:[
   {type:'ESModule',path:'transport-smoke-entry.mjs',contents:"import {probeRealtime} from './realtime-probe.mjs';export default {async fetch(req,env){try{return Response.json(await probeRealtime(env));}catch(e){return Response.json(e.diagnostic,{status:502});}}};"},
@@ -23,7 +23,7 @@ const mf=new Miniflare({
   if(u.pathname.endsWith('/revoke'))return new Response(null,{status:204});
   assert.fail('Unexpected outbound request');
  }
-});
+}));
 try{
  const r=await mf.dispatchFetch('http://localhost/');const result=await r.json();
  assert.equal(r.status,200,JSON.stringify(result));
