@@ -7,8 +7,12 @@ on:
       - '.github/workflows/native-validation.yml'
       - 'ci/overlay/**'
       - 'ci/apply-bootstrap.py'
+      - 'deploy/build-bootstrap-catalog*.cjs'
 permissions:
   contents: read
+concurrency:
+  group: native-validation-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   native:
     strategy:
@@ -56,6 +60,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
+      - name: Verify offline bootstrap catalog assembly
+        run: node --test deploy/build-bootstrap-catalog.test.cjs
       - name: Prepare Linux graphical build tools
         if: runner.os == 'Linux'
         run: |
