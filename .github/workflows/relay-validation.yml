@@ -1,0 +1,68 @@
+name: KozzyChat TURN media integration
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/relay-validation.yml'
+      - 'ci/turn-media-smoke.cjs'
+      - 'kozzychat-v5.0.0-beta.8-validation.zip'
+permissions:
+  contents: read
+jobs:
+  turn-media:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify and extract reviewed source
+        run: |
+          python - <<'PY'
+          import hashlib, pathlib, zipfile
+          p = pathlib.Path('kozzychat-v5.0.0-beta.8-validation.zip')
+          assert hashlib.sha256(p.read_bytes()).hexdigest() == 'bd073155f6acba610e754b11e029a14e783467ccc874ee5722ec9e756a9e6b36'
+          with zipfile.ZipFile(p) as z:
+              for entry in z.infolist():
+                  name = pathlib.PurePosixPath(entry.filename)
+                  assert name.parts and name.parts[0] == 'kozzychat-v5.0.0-beta.8' and not name.is_absolute() and '..' not in name.parts and '\\' not in entry.filename
+                  assert (entry.external_attr >> 16) & 0o170000 != 0o120000
+              z.extractall('source')
+          PY
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Install isolated TURN and graphical test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y coturn xvfb xauth libgtk-3-0 libnss3 libasound2 libgbm1
+          sudo systemctl stop coturn || true
+      - name: Install desktop test dependencies
+        working-directory: source/kozzychat-v5.0.0-beta.8/desktop
+        run: |
+          npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+          npm ci --no-audit --no-fund
+          npm audit --audit-level=high
+      - name: Real bidirectional audio and video over authenticated TURN only
+        shell: bash
+        run: |
+          set -euo pipefail
+          export KOZZY_TEST_SOURCE="$GITHUB_WORKSPACE/source/kozzychat-v5.0.0-beta.8"
+          export KOZZY_TEST_TURN_HOST="$(ip -4 route get 1.1.1.1 | awk '{for(i=1;i<NF;i++) if($i=="src"){print $(i+1);exit}}')"
+          test -n "$KOZZY_TEST_TURN_HOST"
+          export KOZZY_TEST_TURN_SECRET="$(openssl rand -hex 32)"
+          echo "::add-mask::$KOZZY_TEST_TURN_SECRET"
+          turnserver -n --no-cli --no-tls --no-dtls --no-tcp --no-tcp-relay --no-multicast-peers --fingerprint --use-auth-secret --static-auth-secret="$KOZZY_TEST_TURN_SECRET" --realm=kozzy-ci.invalid --listening-ip="$KOZZY_TEST_TURN_HOST" --relay-ip="$KOZZY_TEST_TURN_HOST" --listening-port=3478 --min-port=49160 --max-port=49200 --denied-peer-ip=0.0.0.0-255.255.255.255 --allowed-peer-ip="$KOZZY_TEST_TURN_HOST" --pidfile="$RUNNER_TEMP/kozzy-turn.pid" --log-file=stdout >"$RUNNER_TEMP/kozzy-turn.log" 2>&1 &
+          TURN_PID=$!
+          trap 'kill "$TURN_PID" 2>/dev/null || true' EXIT
+          sleep 2
+          kill -0 "$TURN_PID"
+          node --check ci/turn-media-smoke.cjs
+          timeout 120s xvfb-run -a "$KOZZY_TEST_SOURCE/desktop/node_modules/.bin/electron" "$GITHUB_WORKSPACE/ci/turn-media-smoke.cjs" | tee "$RUNNER_TEMP/kozzy-relay-result.log"
+      - name: Upload synthetic media report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: synthetic-turn-media-report
+          path: ${{ runner.temp }}/kozzy-relay-result.log
+          if-no-files-found: warn
