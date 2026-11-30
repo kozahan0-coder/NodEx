@@ -28,11 +28,11 @@ async function open(name,hash=''){
  ses.protocol.handle('https',req=>req.url===origin+'/ci-seed'?new Response('<!doctype html><title>Local fixture</title>',{headers:{'content-type':'text/html'}}):stage.handler(req));
  ses.webRequest.onBeforeRequest((d,done)=>{
   const rule=stage.classify(d.url,d.method);
-  done({cancel:!(d.url===origin+'/ci-seed'||rule&&(rule.type==='asset'||rule.type==='api'&&d.resourceType==='xhr'))});
+  done({cancel:!(d.url===origin+'/ci-seed'||d.resourceType==='mainFrame'&&d.method==='GET'&&stage.navigation(d.url)||rule&&(rule.type==='asset'||rule.type==='api'&&d.resourceType==='xhr'))});
  });
  ses.setPermissionRequestHandler((_wc,_p,done)=>done(false));ses.setPermissionCheckHandler(()=>false);
  const w=new BrowserWindow({show:true,width:1024,height:768,webPreferences:{session:ses,sandbox:true,contextIsolation:true,nodeIntegration:false,webSecurity:true,backgroundThrottling:false}});
- windows.push(w);w.webContents.setWindowOpenHandler(()=>({action:'deny'}));w.webContents.on('will-navigate',(e,url)=>{if(!url.startsWith(origin+'/'))e.preventDefault();});
+ windows.push(w);w.webContents.setWindowOpenHandler(()=>({action:'deny'}));w.webContents.on('will-navigate',(e,url)=>{if(!stage.navigation(url)&&url!==origin+'/ci-seed')e.preventDefault();});
  await w.loadURL(origin+'/ci-seed');
  const id='pf_'+randomBytes(16).toString('hex');
  await js(w,'localStorage.setItem('+JSON.stringify('kozzychat-v5:profile:'+id)+',"1");sessionStorage.setItem("kozzychat-v5:selected-profile",'+JSON.stringify(id)+');true');
@@ -70,5 +70,5 @@ app.whenReady().then(async()=>{
  assert.ok(!commands.some(a=>a.startsWith('media.')||a==='room.livekitToken'));
  console.log('CLOUDFLARE_CLIENT_RESULT '+JSON.stringify({pass:true,checks,commandCount:commands.length,limitations:['local Worker and actual renderer, no live Cloudflare','test session uses ephemeral storage rather than OS vault','media deliberately disabled']}));
  clearTimeout(watchdog);for(const w of windows)w.destroy();app.exit(0);
-}).catch(e=>{console.error('Cloudflare client fixture failed:',e.message,JSON.stringify(checks));clearTimeout(watchdog);app.exit(1);});
+}).catch(e=>{console.error('Cloudflare client fixture failed:',String(e.message).replace(/#(?:quick|enroll|invite)=[A-Za-z0-9_-]+/g,'#[redacted]'),JSON.stringify(checks));clearTimeout(watchdog);app.exit(1);});
 const watchdog=setTimeout(()=>{console.error('Cloudflare client timeout',JSON.stringify(checks));app.exit(1);},160000);

@@ -20,6 +20,13 @@ function createStageTransport({origin,upstream,token,assets,uiDir,bounded,fetche
   }catch{}
   return null;
  }
+ function navigation(url){
+  try{
+   const u=new URL(url);
+   if(u.origin!==origin||u.username||u.password||u.search||u.pathname!=='/')return false;
+   return !u.hash||/^#(?:quick|enroll)=[A-Za-z0-9_-]{43}$/.test(u.hash)||/^#invite=[A-Za-z0-9_-]{1,3500}$/.test(u.hash);
+  }catch{return false;}
+ }
  function capability(v){
   if(!v||v.ok!==true||v.mode!=='private-staging'||v.backend!=='cloudflare-durable-object'||v.protocolVersion!==4||v.groupInfoConsensusVersion!==1||v.metadataPolicyVersion!==1||v.mlsActive!==true||v.failClosed!==true||v.registrationGate!==true||v.mediaActive!==false||v.pollingMode!=='bounded-short-poll')throw Error('Incompatible staging capabilities');
   // Whitelist, do not expose arbitrary server fields.
@@ -27,7 +34,8 @@ function createStageTransport({origin,upstream,token,assets,uiDir,bounded,fetche
  }
  let verified=false;
  async function handler(req){
-  const rule=classify(req.url,req.method);
+  // Fragments are local navigation data, not part of an upstream request.
+  const rule=req.method==='GET'&&navigation(req.url)?classify(origin+'/',req.method):classify(req.url,req.method);
   if(!rule)return json({ok:false,error:'Bağlantı reddedildi.'},403);
   if(rule.type==='asset'){
    try{return new Response(await readFile(path.join(uiDir,rule.file)),{headers:headers(mime[rule.file.split('.').pop()])});}catch{return json({ok:false,error:'Yerel dosya eksik.'},500);}
@@ -53,6 +61,6 @@ function createStageTransport({origin,upstream,token,assets,uiDir,bounded,fetche
    return json(data,res.status);
   }catch{verified=false;return json({ok:false,error:'Özel deneme sunucusu doğrulanamadı.'},502);}
  }
- return Object.freeze({classify,handler});
+ return Object.freeze({classify,handler,navigation});
 }
 module.exports={createStageTransport};

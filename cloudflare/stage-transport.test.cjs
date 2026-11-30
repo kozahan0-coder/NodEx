@@ -26,3 +26,11 @@ test('no downgrade, invalid upstream and redirects are fail-closed',async()=>{
   assert.equal((await t.handler(new Request(origin+'/api/v4/capabilities'))).status,502);
  }
 });
+
+test('only exact root invitation navigation may carry a fragment; API and foreign origins stay blocked',()=>{
+ const t=createStageTransport({origin,upstream,token,assets:{'/':'index.html'},uiDir:'.',bounded});
+ const h='#quick='+'A'.repeat(43);
+ assert.equal(t.navigation(origin+'/'+h),true);
+ assert.equal(t.classify(origin+'/'+h,'GET'),null);
+ for(const u of [origin+'/api/v4/commands'+h,origin+'/?x=1'+h,'https://evil.example/'+h,origin+'/#quick=bad',origin+'/#unknown=abc'])assert.equal(t.navigation(u),false);
+});
