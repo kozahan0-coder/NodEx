@@ -31,7 +31,7 @@ self.onrtctransform=event=>{
     const out=await cipher.transform(frame.data,frame.type);
     if(revoked){dropped++;return;}
     const elapsed=performance.now()-start;
-    frame.data=out.buffer;controller.enqueue(frame);count++;bytes+=out.byteLength;totalMs+=elapsed;maxMs=Math.max(maxMs,elapsed);histogram[Math.min(100,Math.ceil(elapsed))]++;
+    const size=out.byteLength;frame.data=out.buffer;controller.enqueue(frame);count++;bytes+=size;totalMs+=elapsed;maxMs=Math.max(maxMs,elapsed);histogram[Math.min(100,Math.ceil(elapsed))]++;
    }catch{dropped++;}
    if(count===1||(count>0&&count%20===0)||dropped===1)report();
   }});

@@ -12,9 +12,9 @@ window.runEncodedSmoke=async function(fixture){
  const a=new RTCPeerConnection({iceServers:[]}),b=new RTCPeerConnection({iceServers:[]});
  const {width=320,height=180,fps=30,seconds=0,maxBitrate=2500000}=fixture.profile||{};
  const canvas=document.createElement('canvas');canvas.width=width;canvas.height=height;const ctx=canvas.getContext('2d');let tick=0;
- const draw=()=>{tick++;ctx.fillStyle='#18314e';ctx.fillRect(0,0,width,height);for(let i=0;i<48;i++){ctx.fillStyle='hsl('+((i*17+tick*2)%360)+' 65% 45%)';ctx.fillRect((i*97+tick*7)%width,(i*43+tick*3)%height,width/12,height/12);}ctx.fillStyle='white';ctx.font='24px sans-serif';ctx.fillText('Frame '+tick,20,40);};
+ const draw=()=>{if(!seconds){ctx.fillStyle='rgb('+(tick++%255)+',55,110)';ctx.fillRect(0,0,width,height);ctx.fillStyle='white';ctx.fillRect(tick%280,30,40,40);return;}tick++;ctx.fillStyle='#18314e';ctx.fillRect(0,0,width,height);for(let i=0;i<48;i++){ctx.fillStyle='hsl('+((i*17+tick*2)%360)+' 65% 45%)';ctx.fillRect((i*97+tick*7)%width,(i*43+tick*3)%height,width/12,height/12);}ctx.fillStyle='white';ctx.font='24px sans-serif';ctx.fillText('Frame '+tick,20,40);};
  draw();const timer=setInterval(draw,1000/fps);
- const video=canvas.captureStream(fps).getVideoTracks()[0];video.contentHint='detail';
+ const video=canvas.captureStream(fps).getVideoTracks()[0];
  const audioContext=new AudioContext(),osc=audioContext.createOscillator(),dest=audioContext.createMediaStreamDestination();
  const gain=audioContext.createGain();gain.gain.value=.05;osc.frequency.value=440;osc.connect(gain).connect(dest);osc.start();await audioContext.resume();
  const audio=dest.stream.getAudioTracks()[0],contexts={};
@@ -22,11 +22,12 @@ window.runEncodedSmoke=async function(fixture){
   for(const [track,kind,codec] of [[video,'screen','VP8'],[audio,'mic','opus']]){
    const c=freshStreamContext({roomId:'room_'+'R'.repeat(24),deviceId:fixture.aliceId,epoch:1,kind,codec});
    contexts[track.kind]=c;
-   const t=a.addTransceiver(track,{direction:'sendonly'});
+   const options={direction:'sendonly'};
+   if(seconds&&track.kind==='video')options.sendEncodings=[{maxBitrate,maxFramerate:fps}];
+   const t=a.addTransceiver(track,options);
    const choices=RTCRtpSender.getCapabilities(track.kind).codecs.filter(x=>x.mimeType.toLowerCase()===track.kind+'/'+codec.toLowerCase());
    if(!choices.length)throw Error('Required codec unavailable');
    t.setCodecPreferences(choices);
-   if(track.kind==='video'){const p=t.sender.getParameters();p.encodings[0].maxBitrate=maxBitrate;p.encodings[0].maxFramerate=fps;await t.sender.setParameters(p);}
    t.sender.transform=new RTCRtpScriptTransform(sendWorker,{mode:'send',context:c,frameKey:new Uint8Array(fixture.alice)});
   }
   b.ontrack=e=>{
@@ -63,7 +64,7 @@ window.runEncodedSmoke=async function(fixture){
    if(m.frames>=10&&m.samples>0&&m.packets>=20&&m.recvVideo>=10&&m.recvAudio>=20&&m.sentVideo>=10&&m.sentAudio>=20)break;
    await delay(250);
   }
-  if(!m||m.frames<10||m.samples<=0||m.packets<20||m.recvVideo<10||m.recvAudio<20||m.sentVideo<10||m.sentAudio<20||m.width!==width||m.height!==height||fatal)throw Error('Encoded media did not decode: '+JSON.stringify(m));
+  if(!m||m.frames<10||m.samples<=0||m.packets<20||m.recvVideo<10||m.recvAudio<20||m.sentVideo<10||m.sentAudio<20||m.width!==width||m.height!==height||fatal)throw Error('Encoded media did not decode: '+JSON.stringify({measurements:m,transforms:[...stats.values()]}));
   let performanceResult=null;
   if(seconds){
    const before=await measures(),start=performance.now(),startTick=tick;

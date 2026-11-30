@@ -1,0 +1,5 @@
+# Cloudflare launch readiness (blocked)
+
+No Cloudflare resources have been provisioned. The private staging Worker is disabled by default, no public route is configured, and actual Realtime calls are not reachable from user commands. The offline readiness gate reports the outstanding release evidence and does not deploy. `node cloudflare/launch-gate.mjs` exits 2 while blockers remain. Do not fill evidence with local smoke tests or invented references. This is a checklist, not an independent attestation or a cryptographic enforcement mechanism.
+
+Current next steps: fix Electron transform regression, separately verify two real UI clients with local workerd, measure actual decoded FPS, implement durable session teardown and authenticated stream descriptors, integrate real SFU in a restricted pilot with verified cost controls, test both operating systems and external networks. A Cloudflare account and explicitly authorized deployment are required for the actual provider test; do not put credentials in chat, repo or artifact. Existing LiveKit pilot stays separate.
