@@ -41,3 +41,12 @@ replace('test/hardening.test.js',"const initialInfo = payload(128);","const init
 replace('test/hardening.test.js',"const nextInfo = payload(128);","const nextInfo = await fixture(roomId,1);")
 # The server must not start from an old hash database, including an empty legacy schema.
 # Compose uses a named volume; the new protocol marker travels with SQLite backups.
+
+(root/'deploy').mkdir(exist_ok=True)
+for filename in ['pilot-prepare.py','build-bootstrap-catalog.cjs','check-pilot.cjs']:
+    shutil.copyfile(Path('deploy')/filename,root/'deploy'/filename)
+shutil.copyfile('ci/launch/check-pilot.test.cjs',root/'test/check-pilot.test.cjs')
+for filename in ['PRODUCT_ACCEPTANCE.md','FREE_PILOT.md','DEPLOYMENT_PILOT_RUNBOOK.md']:
+    shutil.copyfile(Path('docs')/filename,root/'docs'/filename)
+for shellfile in root.rglob('*.sh'):
+    shellfile.chmod(0o755)
