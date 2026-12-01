@@ -57,6 +57,7 @@ async function run(){
  for(const w of [alice,bob])await until(w,'selfHostCall?.state().connected===1','actual local WebRTC connection',60000);
  await js(alice,'selfHostCall.toggleMic()');
  await until(alice,'selfHostCall?.state().micOn===true','synthetic microphone active');
+ await until(alice,'selfHostCall?.state().noiseMode==="rnnoise"','bundled RNNoise active',15000);
  await until(bob,"selfHostCall.stats().then(a=>a.some(s=>Array.from(s.values()).some(r=>r.type==='inbound-rtp'&&r.kind==='audio'&&r.bytesReceived>1000)))",'actual audio RTP received',25000);
  await js(alice,'selfHostCall.togglePtt()');
  await until(alice,'selfHostCall?.state().ptt===true && selfHostCall.state().micOn===false','push-to-talk starts muted');
@@ -64,6 +65,13 @@ async function run(){
  await until(alice,'selfHostCall?.state().micOn===true','push-to-talk press unmutes');
  await js(alice,'selfHostCall.release();true');
  await until(alice,'selfHostCall?.state().micOn===false','push-to-talk release mutes');
+ // A deterministic animated canvas and synthetic audio exercise the actual screen/system RTP paths.
+ await js(alice,`(()=>{navigator.mediaDevices.getDisplayMedia=async()=>{const c=document.createElement('canvas');c.width=1920;c.height=1080;const x=c.getContext('2d');let n=0;const timer=setInterval(()=>{x.fillStyle='rgb('+n++%255+',40,90)';x.fillRect(0,0,c.width,c.height);},16);const stream=c.captureStream(60);const ac=new AudioContext();const osc=ac.createOscillator();const dest=ac.createMediaStreamDestination();osc.connect(dest);osc.start();await ac.resume();stream.addTrack(dest.stream.getAudioTracks()[0]);const stop=stream.getVideoTracks()[0].stop.bind(stream.getVideoTracks()[0]);stream.getVideoTracks()[0].stop=()=>{clearInterval(timer);osc.stop();void ac.close();stop();};return stream;};return true;})()`);
+ await js(alice,'selfHostCall.screen()');
+ await until(alice,'selfHostCall?.state().screen && selfHostCall.state().systemAudio','synthetic screen and system audio started');
+ await until(bob,"selfHostCall.stats().then(a=>a.some(s=>Array.from(s.values()).some(r=>r.type==='inbound-rtp'&&r.kind==='video'&&r.framesDecoded>5)))",'actual video RTP decoded',30000);
+ await js(alice,'selfHostCall.screen()');
+ await until(alice,'!selfHostCall.state().screen && !selfHostCall.state().systemAudio','screen and system audio stopped');
  await js(alice,'stopSelfHost();true');
  await until(bob,'selfHostCall?.state().connected===0','peer withdrawal stops call',30000);
  console.log('V6_BROWSER_RESULT '+JSON.stringify({pass:true,checks,scope:'local two Electron renderers, synthetic microphone, no real tunnel or cross-network media'}));

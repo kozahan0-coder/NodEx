@@ -44,7 +44,7 @@ edit('public/app.js',[
  (oldlink,newlink),
 ])
 app=root/'public/app.js'
-s=app.read_text(encoding='utf8')+'\n'+Path('selfhost/p2p.js').read_text(encoding='utf8')+'\n'+Path('selfhost/overlay.js').read_text(encoding='utf8')
+s=app.read_text(encoding='utf8')+'\n'+Path('selfhost/noise.js').read_text(encoding='utf8')+'\n'+Path('selfhost/p2p.js').read_text(encoding='utf8')+'\n'+Path('selfhost/overlay.js').read_text(encoding='utf8')
 app.write_text(s,encoding='utf8')
 desktop=root/'desktop'
 for f in ('host-main.cjs','tunnel.cjs'):shutil.copyfile(Path('selfhost')/f,desktop/f)

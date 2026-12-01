@@ -31,15 +31,25 @@ jobs:
       - name: Install and audit server dependencies
         working-directory: source/kozzychat-v5.0.0-beta.8
         run: |
+          npm install --package-lock-only --ignore-scripts --save-exact --omit=dev --no-audit --no-fund @sapphi-red/web-noise-suppressor@0.4.0
           npm audit fix --package-lock-only --ignore-scripts --omit=dev --no-fund --audit-level=moderate
           npm ci --omit=dev --no-fund --no-audit
           npm audit --omit=dev --audit-level=moderate
+      - name: Bundle local RNNoise assets
+        working-directory: source/kozzychat-v5.0.0-beta.8
+        run: |
+          mkdir -p public/vendor/v6-noise
+          cp -r node_modules/@sapphi-red/web-noise-suppressor/dist/. public/vendor/v6-noise/
+          cp node_modules/@sapphi-red/web-noise-suppressor/LICENSE* public/vendor/v6-noise/
+          test -f public/vendor/v6-noise/rnnoise.wasm
+          test -f public/vendor/v6-noise/rnnoise/workletProcessor.js
       - uses: actions/upload-artifact@v4
         with:
           name: v6-audited-server-manifest
           path: |
             source/kozzychat-v5.0.0-beta.8/package.json
             source/kozzychat-v5.0.0-beta.8/package-lock.json
+            source/kozzychat-v5.0.0-beta.8/public/vendor/v6-noise/**
           if-no-files-found: error
       - name: Install Electron test dependencies
         working-directory: source/kozzychat-v5.0.0-beta.8/desktop
