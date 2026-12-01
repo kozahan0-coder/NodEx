@@ -23,7 +23,7 @@ async function open(origin,name,hash){
  const w=new BrowserWindow({show:false,webPreferences:{session:ses,sandbox:true,contextIsolation:true,nodeIntegration:false,backgroundThrottling:false}});
  wins.push(w);await w.loadURL(origin+'/'+hash);return w;
 }
-async function noExternalIce(w){await js(w,'(()=>{const original=createSelfHostCall;createSelfHostCall=o=>original({...o,iceServers:[]});return true;})()');}
+async function noExternalIce(w){await js(w,'(()=>{const original=createSelfHostCall;createSelfHostCall=o=>original({...o,iceServers:[]});const PC=window.RTCPeerConnection;window.testPeers=[];window.RTCPeerConnection=class extends PC{constructor(...a){super(...a);window.testPeers.push(this);}};return true;})()');}
 async function submit(w,name,value){
  await until(w,'!!document.querySelector("input[name='+name+']")','form '+name);
  await js(w,'document.querySelector("input[name='+name+']").value='+JSON.stringify(value)+';document.querySelector("#modal-submit").click();true');
@@ -70,11 +70,17 @@ async function run(){
  await js(alice,'selfHostCall.screen()');
  await until(alice,'selfHostCall?.state().screen && selfHostCall.state().systemAudio','synthetic screen and system audio started');
  await until(bob,"selfHostCall.stats().then(a=>a.some(s=>Array.from(s.values()).some(r=>r.type==='inbound-rtp'&&r.kind==='video'&&r.framesDecoded>5)))",'actual video RTP decoded',30000);
+ await until(bob,"Promise.all(window.testPeers.filter(p=>p.connectionState==='connected').map(p=>p.getTransceivers()[2].receiver.getStats())).then(a=>a.some(s=>Array.from(s.values()).some(r=>r.type==='inbound-rtp'&&r.bytesReceived>1000)))",'separate system audio RTP received',25000);
+ const video=await js(bob,"selfHostCall.stats().then(a=>a.flatMap(s=>Array.from(s.values()).filter(r=>r.type==='inbound-rtp'&&r.kind==='video').map(r=>({width:r.frameWidth,height:r.frameHeight,fps:r.framesPerSecond,frames:r.framesDecoded,bytes:r.bytesReceived}))))");console.log('V6_SYNTHETIC_VIDEO '+JSON.stringify(video));
  await js(alice,'selfHostCall.screen()');
  await until(alice,'!selfHostCall.state().screen && !selfHostCall.state().systemAudio','screen and system audio stopped');
+ const initiator=(await js(alice,'state.identity.deviceId')).localeCompare(await js(bob,'state.identity.deviceId'))<0?alice:bob;
+ await js(initiator,"(()=>{const p=window.testPeers.find(p=>p.connectionState==='connected');if(!p)throw Error('no connection');p.close();p.onconnectionstatechange?.();return true;})()");
+ await until(initiator,"window.testPeers.length>=2 && selfHostCall?.state().connected===1",'mesh reconnects after lost peer',60000);
+ for(const w of [alice,bob])await until(w,'selfHostCall?.state().connected===1','both peers recovered',30000);
  await js(alice,'stopSelfHost();true');
  await until(bob,'selfHostCall?.state().connected===0','peer withdrawal stops call',30000);
- console.log('V6_BROWSER_RESULT '+JSON.stringify({pass:true,checks,scope:'local two Electron renderers, synthetic microphone, no real tunnel or cross-network media'}));
+ console.log('V6_BROWSER_RESULT '+JSON.stringify({pass:true,checks,scope:'local two Electron renderers, synthetic microphone and screen/audio, local reconnect, no real tunnel or cross-network media'}));
 }
 function end(code){for(const w of wins)if(!w.isDestroyed())w.destroy();server.closeAllConnections();server.close(()=>{try{service.close();fs.rmSync(dir,{recursive:true,force:true});}catch{}app.exit(code);});setTimeout(()=>app.exit(code),3000).unref();}
 const watchdog=setTimeout(()=>{console.error('V6 browser timeout',JSON.stringify(checks));end(1);},240000);

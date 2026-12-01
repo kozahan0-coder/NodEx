@@ -67,6 +67,16 @@ jobs:
           test -f node_modules/electron/dist/chrome-sandbox
           sudo chown root:root node_modules/electron/dist/chrome-sandbox
           sudo chmod 4755 node_modules/electron/dist/chrome-sandbox
+      - name: Native X11 PTT and PulseAudio monitor smoke
+        run: |
+          sudo apt-get install -y libx11-dev xdotool pulseaudio pulseaudio-utils
+          mkdir -p "$RUNNER_TEMP/kozzy-native"
+          cc -O2 -Wall -Wextra selfhost/ptt.c -lX11 -o "$RUNNER_TEMP/kozzy-native/kozzy-ptt"
+          pulseaudio --start --exit-idle-time=-1
+          trap 'pulseaudio -k || true' EXIT
+          pactl load-module module-null-sink sink_name=kozzy_ci_test
+          pactl set-default-sink kozzy_ci_test
+          XDG_SESSION_TYPE=x11 KOZZY_NATIVE_TEST_DIR="$RUNNER_TEMP/kozzy-native" xvfb-run -a node --test selfhost/native-media.test.cjs
       - name: Two actual browser renderers, MLS chat and direct WebRTC synthetic audio
         run: |
           set -euo pipefail
@@ -169,3 +179,20 @@ jobs:
             source/kozzychat-v5.0.0-beta.8/desktop-dist/*.deb
             source/kozzychat-v5.0.0-beta.8/desktop-dist/*-setup.exe
           if-no-files-found: error
+
+  tunnel-probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Verify public HTTPS Quick Tunnel to disposable health server
+        run: |
+          curl --fail --location --retry 2 --output "$RUNNER_TEMP/cloudflared" https://github.com/cloudflare/cloudflared/releases/download/2026.11.2/cloudflared-linux-amd64
+          echo "56f13335143ec0e22772963290683a84a04114a35ec64cbc794a4d39ff9bb8cf  $RUNNER_TEMP/cloudflared" | sha256sum -c -
+          chmod 755 "$RUNNER_TEMP/cloudflared"
+          timeout 130s node selfhost/tunnel-live.cjs "$RUNNER_TEMP/cloudflared"

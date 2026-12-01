@@ -34,7 +34,7 @@ function createSelfHostCall({deviceId,binding,send,check,members,onTrack,onState
    const t=p.slots[i];if(!t)throw Error('Medya kanalı eksik');
    await t.sender.replaceTrack(local[kinds[i]]);
    if(kinds[i]==='screen'){
-    const v=t.sender.getParameters();if(v.encodings?.length){v.encodings[0].maxBitrate=3500000;v.encodings[0].maxFramerate=60;await t.sender.setParameters(v).catch(()=>{});}
+    const v=t.sender.getParameters();if(v.encodings?.length){v.encodings[0].maxBitrate=Math.min(6000000,Math.floor(12000000/Math.max(1,binding.active.length-1)));v.encodings[0].maxFramerate=60;v.degradationPreference='balanced';await t.sender.setParameters(v).catch(()=>{});}
    }
   }
  }
