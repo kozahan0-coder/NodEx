@@ -20,7 +20,7 @@ cat > "$stage/usr/bin/kozzychat-selfhost" <<'LAUNCH'
 exec /opt/kozzychat-selfhost/KozzyChat "$@"
 LAUNCH
 chmod 755 "$stage/usr/bin/kozzychat-selfhost"
-cat > "$stage/usr/share/applications/kozzychat-selfhost.desktop" <<'DESKTOP'
+cat > "$stage/usr/share/applications/io.kozzychat.SelfHosted.desktop" <<'DESKTOP'
 [Desktop Entry]
 Type=Application
 Name=KozzyChat Self-Hosted
@@ -55,13 +55,13 @@ chmod 755 "$stage/DEBIAN/postinst" "$stage/DEBIAN/prerm"
 size=$(du -sk "$stage" | cut -f1)
 cat > "$stage/DEBIAN/control" <<CONTROL
 Package: kozzychat-selfhost
-Version: 6.0.0~rc.1
+Version: 6.0.0~rc.2
 Architecture: amd64
 Maintainer: KozzyChat
 Section: net
 Priority: optional
 Installed-Size: $size
-Depends: libgtk-3-0t64 | libgtk-3-0, libnss3, libasound2t64 | libasound2, libgbm1, libx11-xcb1, libxkbcommon0, libdrm2, apparmor, pulseaudio-utils, libx11-6
+Depends: libgtk-3-0t64 | libgtk-3-0, libnss3, libasound2t64 | libasound2, libgbm1, libx11-xcb1, libxkbcommon0, libdrm2, apparmor, pulseaudio-utils, libx11-6, python3, python3-dbus, python3-gi, xdg-desktop-portal
 Description: Self-hosted encrypted chat and WebRTC media
 CONTROL
-dpkg-deb --root-owner-group --build "$stage" "$dist/kozzychat-selfhost_6.0.0~rc.1_amd64.deb"
+dpkg-deb --root-owner-group --build "$stage" "$dist/kozzychat-selfhost_6.0.0~rc.2_amd64.deb"

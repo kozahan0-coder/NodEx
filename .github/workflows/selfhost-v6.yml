@@ -1,4 +1,4 @@
-name: KozzyChat V6 RC1 self-hosted
+name: KozzyChat V6 RC2 self-hosted
 on:
   push:
     branches: [v6-self-hosted]
@@ -30,6 +30,7 @@ jobs:
           node --check selfhost/native-media.cjs
           node --check selfhost/native-preload.cjs
           node --check selfhost/system-audio-worklet.js
+          python -m py_compile selfhost/wayland-ptt.py
           node --test ci/experimental/group-info-regression.test.cjs
       - name: Install and audit server dependencies
         working-directory: source/kozzychat-v5.0.0-beta.8
@@ -125,6 +126,7 @@ jobs:
           cd source/kozzychat-v5.0.0-beta.8
           mkdir -p host-runtime
           cp -r server.js lib public package.json package-lock.json LICENSE host-runtime/
+          cp "$GITHUB_WORKSPACE/selfhost/wayland-ptt.py" host-runtime/
           cd host-runtime
           npm ci --omit=dev --no-fund --no-audit
           npm audit --omit=dev --audit-level=moderate
@@ -193,7 +195,7 @@ jobs:
             dpkg-deb --info ../desktop-dist/*.deb
             pkg=$(find ../desktop-dist -maxdepth 1 -name '*.deb' -print -quit)
             test -n "$pkg"
-            test "$(dpkg-deb -f "$pkg" Version)" = '6.0.0~rc.1'
+            test "$(dpkg-deb -f "$pkg" Version)" = '6.0.0~rc.2'
           else
             test -f ../desktop-dist/KozzyChat-win32-x64/resources/host-runtime/cloudflared.exe
             test -f ../desktop-dist/KozzyChat-win32-x64/resources/host-runtime/kozzy-ptt.exe
@@ -209,13 +211,13 @@ jobs:
           stat -c '%a %U:%G %n' /usr/bin/kozzychat-selfhost /opt/kozzychat-selfhost/KozzyChat /opt/kozzychat-selfhost/chrome-sandbox /opt/kozzychat-selfhost/resources/host-runtime/kozzy-ptt
           test -x /usr/bin/kozzychat-selfhost || { echo 'Launcher not executable'; exit 1; }
           test -x /opt/kozzychat-selfhost/resources/host-runtime/kozzy-ptt || { echo 'PTT helper not executable'; exit 1; }
-          test "$(dpkg-query -W -f='${Version}' kozzychat-selfhost)" = '6.0.0~rc.1'
+          test "$(dpkg-query -W -f='${Version}' kozzychat-selfhost)" = '6.0.0~rc.2'
           timeout 45s xvfb-run -a /usr/bin/kozzychat-selfhost --verify-install | tee "$RUNNER_TEMP/kozzy-install.log"
           grep -q KOZZY_INSTALL_OK "$RUNNER_TEMP/kozzy-install.log"
           sudo apt-get purge -y kozzychat-selfhost
           test ! -e /usr/bin/kozzychat-selfhost
           test ! -e /opt/kozzychat-selfhost/KozzyChat
-          test ! -e /usr/share/applications/kozzychat-selfhost.desktop
+          test ! -e /usr/share/applications/io.kozzychat.SelfHosted.desktop
       - name: Verify Windows install and uninstall
         if: runner.os == 'Windows'
         shell: pwsh
@@ -223,7 +225,7 @@ jobs:
         run: |
           $setup = Get-ChildItem -Filter '*-setup.exe' | Select-Object -First 1
           if (-not $setup) { throw 'Installer missing' }
-          $dest = Join-Path $env:RUNNER_TEMP 'KozzyChat-RC1-install-test'
+          $dest = Join-Path $env:RUNNER_TEMP 'KozzyChat-RC2-install-test'
           $p = Start-Process -FilePath $setup.FullName -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',('/DIR="' + $dest + '"')) -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "Install failed: $($p.ExitCode)" }
           try {
@@ -241,7 +243,7 @@ jobs:
           if (Test-Path (Join-Path $dest 'KozzyChat.exe')) { throw 'Executable left after uninstall' }
       - uses: actions/upload-artifact@v4
         with:
-          name: KozzyChat-V6-RC1-SelfHosted-${{ matrix.os }}
+          name: KozzyChat-V6-RC2-SelfHosted-${{ matrix.os }}
           path: |
             source/kozzychat-v5.0.0-beta.8/desktop-dist/*.deb
             source/kozzychat-v5.0.0-beta.8/desktop-dist/*-setup.exe

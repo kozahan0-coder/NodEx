@@ -9,11 +9,12 @@ function installNativeMedia({ipcMain,dialog,win,runtime,trusted}){
  function stopAudio(){++audioGeneration;const child=audio;audio=null;try{child?.kill();}catch{}}
  ipcMain.handle('v6:ptt-start',async e=>{
   if(!valid(e)||ptt)return false;
-  if(process.platform!=='win32'&&(process.platform!=='linux'||process.env.XDG_SESSION_TYPE==='wayland'||!process.env.DISPLAY))return false;
-  const child=spawn(path.join(runtime,process.platform==='win32'?'kozzy-ptt.exe':'kozzy-ptt'),[],{stdio:['ignore','pipe','ignore'],windowsHide:true,shell:false});ptt=child;let data='',settled=false;
+  const wayland=process.platform==='linux'&&process.env.XDG_SESSION_TYPE==='wayland';
+  if(process.platform!=='win32'&&(process.platform!=='linux'||(!wayland&&!process.env.DISPLAY)))return false;
+  const child=spawn(wayland?'/usr/bin/python3':path.join(runtime,process.platform==='win32'?'kozzy-ptt.exe':'kozzy-ptt'),wayland?[path.join(runtime,'wayland-ptt.py')]:[],{stdio:['ignore','pipe','ignore'],windowsHide:true,shell:false});ptt=child;let data='',settled=false;
   return await new Promise(resolve=>{
    const finish=value=>{if(!settled){settled=true;resolve(value);}};
-   pttTimer=setTimeout(()=>{finish(false);if(ptt===child)stopPtt();},1000);
+   pttTimer=setTimeout(()=>{finish(false);if(ptt===child)stopPtt();},wayland?50000:1000);
    child.stdout.on('data',b=>{if(ptt!==child)return;data+=String(b);if(data.length>1024){finish(false);stopPtt();return;}let i;while((i=data.indexOf('\n'))>=0){const line=data.slice(0,i).trim();data=data.slice(i+1);if(line!=='D'&&line!=='U')continue;clearTimeout(pttTimer);pttTimer=setTimeout(()=>stopPtt(),350);send('v6:ptt',line==='D');finish(true);}});
    const died=()=>{finish(false);if(ptt===child)stopPtt();};child.once('error',died);child.once('exit',died);
   });

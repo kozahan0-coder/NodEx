@@ -13,7 +13,7 @@ function stop(){
 }
 app.on('before-quit',stop);app.on('window-all-closed',()=>app.quit());
 async function start(){
- const consent=await dialog.showMessageBox({type:'question',title:'KozzyChat 6.0 RC1',message:'Arkadaşların için özel sunucu oluştur',detail:'Sunucu bu bilgisayarda çalışır. Geçici HTTPS daveti oluşturulur. Uygulamayı kapatırsan görüşme sona erer. Doğrudan WebRTC bağlantısında katılımcılar IP adreslerini görebilir; bazı ağlarda ses ve ekran bağlantısı kurulamayabilir.',buttons:['Vazgeç','Sunucu oluştur'],defaultId:1,cancelId:0,noLink:true});
+ const consent=await dialog.showMessageBox({type:'question',title:'KozzyChat 6.0 RC2',message:'Arkadaşların için özel sunucu oluştur',detail:'Sunucu bu bilgisayarda çalışır. Geçici HTTPS daveti oluşturulur. Uygulamayı kapatırsan görüşme sona erer. Doğrudan WebRTC bağlantısında katılımcılar IP adreslerini görebilir; bazı ağlarda ses ve ekran bağlantısı kurulamayabilir.',buttons:['Vazgeç','Sunucu oluştur'],defaultId:1,cancelId:0,noLink:true});
  if(consent.response!==1)return app.quit();
  const runtime=app.isPackaged?path.join(process.resourcesPath,'host-runtime'):path.resolve(__dirname,'../host-runtime');
  const binary=path.join(runtime,process.platform==='win32'?'cloudflared.exe':'cloudflared');
@@ -48,7 +48,7 @@ async function start(){
   }catch{cb({});}
  });
  ses.on('will-download',e=>e.preventDefault());
- win=new BrowserWindow({width:1250,height:820,minWidth:800,minHeight:600,title:'KozzyChat 6.0 RC1',webPreferences:{session:ses,preload:path.join(__dirname,'native-preload.cjs'),sandbox:true,contextIsolation:true,nodeIntegration:false,webSecurity:true,devTools:false,backgroundThrottling:false}});
+ win=new BrowserWindow({width:1250,height:820,minWidth:800,minHeight:600,title:'KozzyChat 6.0 RC2',webPreferences:{session:ses,preload:path.join(__dirname,'native-preload.cjs'),sandbox:true,contextIsolation:true,nodeIntegration:false,webSecurity:true,devTools:false,backgroundThrottling:false}});
  stopNative=installNativeMedia({ipcMain,dialog,win,runtime,trusted});
  win.webContents.setWindowOpenHandler(()=>({action:'deny'}));
  win.webContents.on('will-navigate',(e,u)=>{if(!trusted(u))e.preventDefault();});

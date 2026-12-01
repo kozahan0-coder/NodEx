@@ -39,7 +39,7 @@ function selfHostControls(s){
  els.joinRoom.classList.add('hidden');els.leaveMedia.classList.remove('hidden');els.renewMedia.classList.add('hidden');
  els.mic.disabled=s.ptt;els.ptt.disabled=false;els.camera.disabled=true;els.screen.disabled=false;
  els.mic.textContent=s.micOn?'🔇 Mikrofonu kapat':'🎙 Mikrofonu aç';els.ptt.textContent=s.ptt?'Bas-konuşu kapat':'Bas-konuş (V)';els.screen.textContent=s.screen?'🖥 Paylaşımı durdur':'🖥 Ekran paylaş';
- els.mediaStatus.textContent=s.error||('Doğrudan şifreli bağlantı · '+s.connected+' bağlı / '+s.peers+' eş · '+(s.ptt?(selfHostGlobalPtt?'F8 ile global konuş':'V ile konuş'):'mikrofon '+(s.micOn?'açık':'kapalı'))+(s.noiseMode==='rnnoise'?' · RNNoise':s.noiseMode==='browser'?' · Tarayıcı gürültü engelleme':'')+(s.screen?(s.systemAudio?' · Ekran + sistem sesi':' · Ekran (sistem sesi yok)'):''));
+ els.mediaStatus.textContent=s.error||('Doğrudan şifreli bağlantı · '+s.connected+' bağlı / '+s.peers+' eş · '+(s.ptt?(selfHostGlobalPtt?'Global kısayol (varsayılan F8)':'V ile konuş'):'mikrofon '+(s.micOn?'açık':'kapalı'))+(s.noiseMode==='rnnoise'?' · RNNoise':s.noiseMode==='browser'?' · Tarayıcı gürültü engelleme':'')+(s.screen?(s.systemAudio?' · Ekran + sistem sesi':' · Ekran (sistem sesi yok)'):''));
 }
 function stopSelfHost(){const c=selfHostCall;selfHostCall=null;c?.close();}
 async function connectSelfHost(){
@@ -48,7 +48,7 @@ async function connectSelfHost(){
  try{
   if(!await verifyRoomCryptoState(state.roomStatus.room,{force:true}))throw Error('MLS oda doğrulaması gerekli');
   const binding=selfBinding();
-  openModal({title:'Sesli görüşme',html:'<div class="stack"><p>Doğrudan bağlantıda katılımcılar birbirlerinin IP adreslerini görebilir. Mikrofon başlangıçta kapalıdır. Ücretsiz STUN ile bağlantı mümkün değilse görüşme kurulamayabilir.</p></div>',submit:'Görüşmeye katıl',onSubmit:async()=>{
+  openModal({title:'Sesli görüşme',html:'<div class="stack"><p>Doğrudan bağlantıda katılımcılar birbirlerinin IP adreslerini görebilir. Mikrofon başlangıçta kapalıdır. Ücretsiz STUN ile bağlantı mümkün değilse görüşme kurulamayabilir. İsteğe bağlı kendi TURN röleni ayarlardan tanımlayabilirsin.</p></div>',submit:'Görüşmeye katıl',onSubmit:async()=>{
    if(selfHostCall)return;sameSelfBinding(binding);
    const tiles=new Map();
    const call=createSelfHostCall({deviceId:state.identity.deviceId,binding,send:selfSignal,check:sameSelfBinding,members:()=>binding.active,
@@ -73,6 +73,6 @@ function bindSelfHost(){
  route(els.mic,c=>c.toggleMic());route(els.ptt,toggleSelfHostPtt);route(els.screen,c=>c.screen());route(els.leaveMedia,c=>c.close());route(els.camera,()=>{});route(els.renewMedia,()=>{});route(els.audioUnlock,()=>{for(const e of els.mediaGrid.querySelectorAll('audio,video'))e.play().catch(()=>{});els.audioUnlock.classList.add('hidden');});
  window.addEventListener('keydown',e=>{if(selfHostCall&&!selfHostGlobalPtt&&e.code==='KeyV'&&!e.repeat&&!PushToTalk.editable(e.target)){e.preventDefault();selfHostCall.press();}});
  window.addEventListener('keyup',e=>{if(e.code==='KeyV'&&!selfHostGlobalPtt)selfHostCall?.release();});
- window.addEventListener('blur',()=>{if(!selfHostGlobalPtt)selfHostCall?.release();});window.addEventListener('offline',()=>{selfHostCall?.release();els.mediaStatus.textContent='Ağ kesildi; bağlantı yeniden deneniyor…';});window.addEventListener('pagehide',stopSelfHost);document.addEventListener('visibilitychange',()=>{if(document.hidden&&!selfHostGlobalPtt)selfHostCall?.release();});document.addEventListener('focusin',e=>{if(PushToTalk.editable(e.target)&&!selfHostGlobalPtt)selfHostCall?.release();});
+ window.addEventListener('blur',()=>{if(!selfHostGlobalPtt)selfHostCall?.release();});window.addEventListener('offline',()=>{selfHostCall?.release();els.mediaStatus.textContent='Ağ kesildi; bağlantı yeniden deneniyor…';});window.addEventListener('online',()=>selfHostCall?.recover());window.addEventListener('pagehide',()=>{stopSelfHost();selfHostSettings.turnSecret='';selfHostSettings.turnUser='';});document.addEventListener('visibilitychange',()=>{if(document.hidden&&!selfHostGlobalPtt)selfHostCall?.release();});document.addEventListener('focusin',e=>{if(PushToTalk.editable(e.target)&&!selfHostGlobalPtt)selfHostCall?.release();});
 }
 bindSelfHost();

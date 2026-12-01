@@ -1,6 +1,6 @@
 // Direct WebRTC mesh, with SDP and presence carried in existing MLS ciphertext.
 // No paid relay. Peers see IP addresses; a restrictive NAT may prevent media.
-function createSelfHostCall({deviceId,binding,send,check,members,onTrack,onState,onClose,iceServers=[{urls:'stun:stun.cloudflare.com:3478'},{urls:'stun:stun.l.google.com:19302'}]}){
+function createSelfHostCall({deviceId,binding,send,check,members,onTrack,onState,onClose,iceServers=selfHostIceOptions().iceServers,iceTransportPolicy=selfHostIceOptions().iceTransportPolicy}){
  const sessionId=crypto.randomUUID(),peers=new Map(),local={mic:null,screen:null,system:null},kinds=['mic','screen','system'];
  let closed=false,timer,queue=Promise.resolve(),micOn=false,ptt=false,busy=false,micPipeline=null,systemPipeline=null,signalFailures=0;
  const failed=()=>{if(++signalFailures>=12)close('Sinyalleşme uzun süre kesildi; yeniden katıl.');else onState({...state(),error:'Bağlantı kesildi, yeniden deneniyor…'});};
@@ -17,12 +17,12 @@ function createSelfHostCall({deviceId,binding,send,check,members,onTrack,onState
  }
  async function gather(pc){
   if(pc.iceGatheringState==='complete')return;
-  await new Promise(resolve=>{let timeout;const end=()=>{clearTimeout(timeout);pc.removeEventListener('icegatheringstatechange',change);resolve();};const change=()=>{if(pc.iceGatheringState==='complete')end();};timeout=setTimeout(end,5000);pc.addEventListener('icegatheringstatechange',change);change();});
+  await new Promise(resolve=>{let timeout;const end=()=>{clearTimeout(timeout);pc.removeEventListener('icegatheringstatechange',change);resolve();};const change=()=>{if(pc.iceGatheringState==='complete')end();};timeout=setTimeout(end,iceServers.some(s=>String(s.urls).startsWith('turn'))?10000:7000);pc.addEventListener('icegatheringstatechange',change);change();});
   live();
  }
  function makePeer(id,remoteSession,initiator){
   if(peers.size>=3)throw Error('En fazla dört katılımcı desteklenir.');
-  const pc=new RTCPeerConnection({iceServers,bundlePolicy:'max-bundle'}),p={pc,remoteSession,last:Date.now(),created:Date.now(),slots:[],chain:Promise.resolve(),attempt:crypto.randomUUID(),disconnectedAt:0};
+  const pc=new RTCPeerConnection({iceServers,iceTransportPolicy,bundlePolicy:'max-bundle'}),p={pc,remoteSession,last:Date.now(),created:Date.now(),slots:[],chain:Promise.resolve(),attempt:crypto.randomUUID(),disconnectedAt:0};
   peers.set(id,p);
   pc.onconnectionstatechange=()=>{if(closed)return;if(['failed','closed'].includes(pc.connectionState)){remove(id,p);onState({...state(),error:'Doğrudan bağlantı kesildi; yeniden deneniyor.'});}else {p.disconnectedAt=pc.connectionState==='disconnected'?(p.disconnectedAt||Date.now()):0;emit();}};
   pc.ontrack=e=>{if(!closed&&peers.get(id)===p){const index=pc.getTransceivers().indexOf(e.transceiver);if(index>=0&&index<3)onTrack(id,e.track,kinds[index]);}};
@@ -64,8 +64,10 @@ function createSelfHostCall({deviceId,binding,send,check,members,onTrack,onState
    p.chain=p.chain.then(async()=>{if(p.pc.signalingState==='have-local-offer')await p.pc.setRemoteDescription(m.sdp);}).catch(()=>remove(id,p));
   }
  }
+ const announce=()=>{if(!closed)void publish('hello').then(()=>{signalFailures=0;}).catch(failed);};
+ function recover(){if(closed)return;for(const [id,p] of peers)if(p.pc.connectionState!=='connected')remove(id,p);announce();}
  async function start(){
-  live();await publish('hello');if(closed)return;timer=setInterval(()=>{try{live();for(const [id,p] of peers)if(!members().includes(id)||Date.now()-p.last>20000||p.pc.connectionState!=='connected'&&Date.now()-p.created>25000||p.disconnectedAt&&Date.now()-p.disconnectedAt>8000)remove(id,p);void publish('hello').then(()=>{signalFailures=0;}).catch(failed);}catch{close('MLS üyeliği değişti; yeniden katıl');}},5000);emit();
+  live();await publish('hello');if(closed)return;timer=setInterval(()=>{try{live();for(const [id,p] of peers)if(!members().includes(id)||Date.now()-p.last>20000||p.pc.connectionState!=='connected'&&Date.now()-p.created>25000||p.disconnectedAt&&Date.now()-p.disconnectedAt>8000)remove(id,p);announce();}catch{close('MLS üyeliği değişti; yeniden katıl');}},5000);emit();
  }
  async function updateTracks(){live();for(const p of peers.values()){if(p.slots.length===3)await tracks(p);}emit();}
  async function prepareMic(){
@@ -99,5 +101,5 @@ function createSelfHostCall({deviceId,binding,send,check,members,onTrack,onState
   if(local.system)local.system.onended=()=>{local.system=null;if(!closed)void updateTracks().catch(()=>close());};
   local.screen.onended=()=>{systemPipeline?.stop();systemPipeline=null;local.system?.stop();local.screen=local.system=null;if(!closed)void updateTracks().catch(()=>close());};await updateTracks();
  });}
- return {binding,start,receive,close,toggleMic,togglePtt,press:()=>{if(ptt)mic(true);},release:()=>{if(ptt)mic(false);},screen,state,stats:async()=>Promise.all([...peers.values()].map(p=>p.pc.getStats()))};
+ return {binding,start,receive,close,recover,toggleMic,togglePtt,press:()=>{if(ptt)mic(true);},release:()=>{if(ptt)mic(false);},screen,state,stats:async()=>Promise.all([...peers.values()].map(p=>p.pc.getStats()))};
 }
