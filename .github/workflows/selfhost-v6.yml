@@ -31,8 +31,16 @@ jobs:
       - name: Install and audit server dependencies
         working-directory: source/kozzychat-v5.0.0-beta.8
         run: |
+          npm audit fix --package-lock-only --ignore-scripts --omit=dev --no-fund --audit-level=moderate
           npm ci --omit=dev --no-fund --no-audit
-          npm audit --omit=dev --audit-level=high
+          npm audit --omit=dev --audit-level=moderate
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v6-audited-server-manifest
+          path: |
+            source/kozzychat-v5.0.0-beta.8/package.json
+            source/kozzychat-v5.0.0-beta.8/package-lock.json
+          if-no-files-found: error
       - name: Install Electron test dependencies
         working-directory: source/kozzychat-v5.0.0-beta.8/desktop
         run: |
@@ -70,6 +78,10 @@ jobs:
         with:
           node-version: '24'
       - run: python selfhost/prepare.py
+      - uses: actions/download-artifact@v4
+        with:
+          name: v6-audited-server-manifest
+          path: source/kozzychat-v5.0.0-beta.8
       - name: Prepare bundled server runtime
         run: |
           set -euo pipefail
@@ -78,7 +90,7 @@ jobs:
           cp -r server.js lib public package.json package-lock.json LICENSE host-runtime/
           cd host-runtime
           npm ci --omit=dev --no-fund --no-audit
-          npm audit --omit=dev --audit-level=high
+          npm audit --omit=dev --audit-level=moderate
           if [[ "$RUNNER_OS" == Linux ]]; then
             curl --fail --location --retry 2 --output cloudflared https://github.com/cloudflare/cloudflared/releases/download/2026.11.2/cloudflared-linux-amd64
             echo '56f13335143ec0e22772963290683a84a04114a35ec64cbc794a4d39ff9bb8cf  cloudflared' | sha256sum -c -
