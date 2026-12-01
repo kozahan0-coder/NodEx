@@ -1,0 +1,62 @@
+'use strict';
+const {app,BrowserWindow,session}=require('electron');
+const path=require('node:path'),fs=require('node:fs'),os=require('node:os'),crypto=require('node:crypto'),assert=require('node:assert/strict');
+app.commandLine.appendSwitch('use-fake-device-for-media-stream');
+app.commandLine.appendSwitch('autoplay-policy','no-user-gesture-required');
+app.disableHardwareAcceleration();
+const root=path.resolve('source/kozzychat-v5.0.0-beta.8');
+const {createApplication,configFromEnv}=require(path.join(root,'server.js'));
+const dir=fs.mkdtempSync(path.join(os.tmpdir(),'kozzy-v6-fixture-')),code=crypto.randomBytes(32).toString('base64url');
+const config={...configFromEnv(),dbFile:path.join(dir,'room.sqlite'),instanceAccessCode:code,mediaTransportPolicy:'standard',relay:null,livekitApiKey:'',livekitApiSecret:'',selfHostInstance:'b'.repeat(32),publicOrigin:'https://fixture.trycloudflare.com',trustProxy:0,maxGroups:1,maxRoomsPerGroup:1,maxGroupMembers:4};
+const service=createApplication({config}),server=service.app.listen(0,'127.0.0.1');
+const wins=[],checks=[];
+const delay=n=>new Promise(r=>setTimeout(r,n)),js=(w,s)=>w.webContents.executeJavaScript(s,true);
+async function until(w,expr,label,ms=45000){
+ const end=Date.now()+ms;while(Date.now()<end){if(await js(w,expr).catch(()=>false)){checks.push(label);return;}await delay(250);}
+ const d=await js(w,'({connection:document.querySelector("#connection-status")?.textContent,toast:document.querySelector("#toast")?.textContent,media:document.querySelector("#media-status")?.textContent})').catch(()=>({}));
+ throw Error(label+' timeout '+JSON.stringify(d));
+}
+async function open(origin,name,hash){
+ const ses=session.fromPartition('v6-test-'+name);
+ ses.setPermissionRequestHandler((_w,p,done,d)=>done(p==='media'&&d.mediaTypes?.every(t=>t==='audio')));
+ ses.webRequest.onBeforeRequest({urls:['<all_urls>']},(d,cb)=>cb({cancel:!d.url.startsWith(origin+'/')&&!d.url.startsWith('blob:'+origin+'/')}));
+ const w=new BrowserWindow({show:false,webPreferences:{session:ses,sandbox:true,contextIsolation:true,nodeIntegration:false,backgroundThrottling:false}});
+ wins.push(w);await w.loadURL(origin+'/'+hash);return w;
+}
+async function noExternalIce(w){await js(w,'(()=>{const original=createSelfHostCall;createSelfHostCall=o=>original({...o,iceServers:[]});return true;})()');}
+async function submit(w,name,value){
+ await until(w,'!!document.querySelector("input[name='+name+']")','form '+name);
+ await js(w,'document.querySelector("input[name='+name+']").value='+JSON.stringify(value)+';document.querySelector("#modal-submit").click();true');
+}
+async function run(){
+ if(!server.listening)await new Promise((r,j)=>{server.once('listening',r);server.once('error',j);});
+ const origin='http://127.0.0.1:'+server.address().port;
+ const caps=await (await fetch(origin+'/api/v4/capabilities')).json();assert.equal(caps.selfHosted,true);assert.equal(caps.publicOrigin,config.publicOrigin);assert.equal((await fetch(origin+'/readyz')).status,200);
+ const alice=await open(origin,'host','#host='+code);
+ await until(alice,'!!document.querySelector("#selfhost-invite") && membershipActive() && state.verifiedCryptoEpoch===0','host auto registered and created room');
+ await noExternalIce(alice);
+ const invite=await js(alice,"(async()=>{const s=await rpc('invite.secret');await api(ACTION.INSTANCE_QUICK_INVITE_CREATE,{inviteId:await rpc('id.random',{prefix:'qinv'}),tokenHash:s.tokenHash,groupId:state.selectedGroup.id,roomId:state.selectedRoom.id,role:'member',expiresAt:Date.now()+600000});return s.token})()");
+ const bob=await open(origin,'guest','#quick='+invite);await submit(bob,'nickname','Test misafir');
+ await until(bob,'membershipActive() && state.verifiedCryptoEpoch===1','guest joined MLS without access code',75000);
+ await until(alice,'membershipActive() && state.verifiedCryptoEpoch===1','host confirmed guest MLS epoch');
+ await noExternalIce(bob);
+ const message='v6-browser-'+crypto.randomBytes(8).toString('hex');
+ await js(alice,'els.chatInput.value='+JSON.stringify(message)+';sendChat({preventDefault(){}})');
+ await until(bob,'els.messages.textContent.includes('+JSON.stringify(message)+')','encrypted chat decrypted');
+ // Both explicitly consent to a direct connection. No real STUN/TURN provider.
+ await js(alice,'connectSelfHost()');
+ await until(alice,'els.modal.open && els.modalTitle.textContent==="Sesli görüşme"','host media consent');
+ await js(alice,'els.modalSubmit.click();true');
+ await until(bob,'els.modal.open && els.modalTitle.textContent==="Sesli görüşme"','guest media consent',40000);
+ await js(bob,'els.modalSubmit.click();true');
+ for(const w of [alice,bob])await until(w,'selfHostCall?.state().connected===1','actual local WebRTC connection',60000);
+ await js(alice,'selfHostCall.toggleMic()');
+ await until(alice,'selfHostCall?.state().micOn===true','synthetic microphone active');
+ await until(bob,"selfHostCall.stats().then(a=>a.some(s=>Array.from(s.values()).some(r=>r.type==='inbound-rtp'&&r.kind==='audio'&&r.bytesReceived>1000)))",'actual audio RTP received',25000);
+ await js(alice,'stopSelfHost();true');
+ await until(bob,'selfHostCall?.state().connected===0','peer withdrawal stops call',30000);
+ console.log('V6_BROWSER_RESULT '+JSON.stringify({pass:true,checks,scope:'local two Electron renderers, synthetic microphone, no real tunnel or cross-network media'}));
+}
+function end(code){for(const w of wins)if(!w.isDestroyed())w.destroy();server.closeAllConnections();server.close(()=>{try{service.close();fs.rmSync(dir,{recursive:true,force:true});}catch{}app.exit(code);});setTimeout(()=>app.exit(code),3000).unref();}
+const watchdog=setTimeout(()=>{console.error('V6 browser timeout',JSON.stringify(checks));end(1);},240000);
+app.whenReady().then(run).then(()=>{clearTimeout(watchdog);end(0);}).catch(e=>{clearTimeout(watchdog);console.error('V6 browser integration failed:',String(e.message).replace(/#(?:host|quick)=[A-Za-z0-9_-]+/g,'#[redacted]'),JSON.stringify(checks));end(1);});

@@ -1,0 +1,121 @@
+name: KozzyChat V6 self-hosted
+on:
+  push:
+    branches: [v6-self-hosted]
+    paths: ['selfhost/**', '.github/workflows/selfhost-v6.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: selfhost-v6
+  cancel-in-progress: true
+jobs:
+  validation:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Assemble V6 with existing MLS
+        run: |
+          python selfhost/prepare.py
+          node --test selfhost/tunnel.test.cjs
+          node --check source/kozzychat-v5.0.0-beta.8/public/app.js
+          node --check source/kozzychat-v5.0.0-beta.8/server.js
+          node --check selfhost/host-main.cjs
+          node --test ci/experimental/group-info-regression.test.cjs
+      - name: Install and audit server dependencies
+        working-directory: source/kozzychat-v5.0.0-beta.8
+        run: |
+          npm ci --omit=dev --no-fund --no-audit
+          npm audit --omit=dev --audit-level=high
+      - name: Install Electron test dependencies
+        working-directory: source/kozzychat-v5.0.0-beta.8/desktop
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb xauth libgtk-3-0t64 libnss3 libasound2t64 libgbm1
+          npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+          npm ci --no-audit --no-fund
+          npm audit --audit-level=high
+      - name: Two actual browser renderers, MLS chat and direct WebRTC synthetic audio
+        run: |
+          set -euo pipefail
+          timeout 255s xvfb-run -a "$GITHUB_WORKSPACE/source/kozzychat-v5.0.0-beta.8/desktop/node_modules/.bin/electron" "$GITHUB_WORKSPACE/selfhost/browser-smoke.cjs" 2>&1 | tee v6-browser.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: v6-browser-log
+          path: v6-browser.log
+          if-no-files-found: warn
+  installers:
+    needs: validation
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: python selfhost/prepare.py
+      - name: Prepare bundled server runtime
+        run: |
+          set -euo pipefail
+          cd source/kozzychat-v5.0.0-beta.8
+          mkdir -p host-runtime
+          cp -r server.js lib public package.json package-lock.json LICENSE host-runtime/
+          cd host-runtime
+          npm ci --omit=dev --no-fund --no-audit
+          npm audit --omit=dev --audit-level=high
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            curl --fail --location --retry 2 --output cloudflared https://github.com/cloudflare/cloudflared/releases/download/2026.11.2/cloudflared-linux-amd64
+            echo '56f13335143ec0e22772963290683a84a04114a35ec64cbc794a4d39ff9bb8cf  cloudflared' | sha256sum -c -
+            chmod 755 cloudflared
+          else
+            curl --fail --location --retry 2 --output cloudflared.exe https://github.com/cloudflare/cloudflared/releases/download/2026.11.2/cloudflared-windows-amd64.exe
+            echo '555b46c85582461d189cac30d14ad05480d612613801be9f110b8ce08c5b2113  cloudflared.exe' | sha256sum -c -
+          fi
+      - name: Prepare Windows installer tooling
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $inno = "${env:ProgramFiles(x86)}\Inno Setup 6"
+          if (-not (Test-Path "$inno\ISCC.exe")) { choco install innosetup --yes --no-progress }
+          if (-not (Test-Path "$inno\ISCC.exe")) { throw "ISCC.exe missing" }
+          $inno | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+      - name: Build native host with bundled server and tunnel
+        working-directory: source/kozzychat-v5.0.0-beta.8/desktop
+        run: |
+          npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+          npm ci --no-audit --no-fund
+          npm audit --audit-level=high
+          if [[ "$RUNNER_OS" == Linux ]]; then platform=linux; else platform=win32; fi
+          ./node_modules/.bin/electron-packager . KozzyChat --platform="$platform" --arch=x64 --electron-version=45.5.0 --asar --out=../desktop-dist --overwrite --extra-resource=../host-runtime
+          test -f "../desktop-dist/KozzyChat-$platform-x64/resources/host-runtime/server.js"
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            test -x ../desktop-dist/KozzyChat-linux-x64/resources/host-runtime/cloudflared
+            bash build-deb.sh
+            dpkg-deb --info ../desktop-dist/*.deb
+          else
+            test -f ../desktop-dist/KozzyChat-win32-x64/resources/host-runtime/cloudflared.exe
+            ISCC.exe windows-installer.iss
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: KozzyChat-V6-SelfHosted-${{ matrix.os }}
+          path: |
+            source/kozzychat-v5.0.0-beta.8/desktop-dist/*.deb
+            source/kozzychat-v5.0.0-beta.8/desktop-dist/*-setup.exe
+          if-no-files-found: error

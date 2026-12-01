@@ -3,7 +3,7 @@ const {app,BrowserWindow,dialog,session,desktopCapturer,Menu}=require('electron'
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const {startTunnel}=require('./tunnel.cjs');
 app.setName('KozzyChat Self-Hosted');
-app.setPath('userData',path.join(app.getPath('appData'),'KozzyChat-SelfHosted'));
+const userData=path.join(app.getPath('appData'),'KozzyChat-SelfHosted');fs.mkdirSync(userData,{recursive:true,mode:0o700});app.setPath('userData',userData);
 let win,server,service,tunnel,closing=false;
 function stop(){
  if(closing)return;closing=true;tunnel?.stop();
