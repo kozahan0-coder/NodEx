@@ -61,7 +61,12 @@ async function run(){
    try{await Promise.all(participants.map(participant=>until(participant,'membershipActive() && state.verifiedCryptoEpoch==='+i,'mesh MLS epoch '+i+' '+fixtureNames.get(participant),75000)));}catch(err){await meshSnapshot('epoch-'+i+'-failed');throw err;}
    await meshSnapshot('epoch-'+i+'-verified');
   }
-  for(const w of participants){await js(w,'connectSelfHost()');await until(w,'els.modal.open && els.modalTitle.textContent==="Sesli görüşme"','mesh participant consent');await js(w,'els.modalSubmit.click();true');}
+  for(const w of participants){
+   const text='mesh-epoch3-'+crypto.randomBytes(8).toString('hex');
+   await js(w,'els.chatInput.value='+JSON.stringify(text)+';sendChat({preventDefault(){}})');
+   for(const other of participants.filter(x=>x!==w))await until(other,'els.messages.textContent.includes('+JSON.stringify(text)+')','epoch 3 MLS message delivered to '+fixtureNames.get(other));
+  }
+  for(const w of participants){await js(w,'(async()=>{if(!els.modal.open&&!selfHostCall)await connectSelfHost();return true;})()');await until(w,'els.modal.open && els.modalTitle.textContent==="Sesli görüşme"','mesh participant consent');await js(w,'els.modalSubmit.click();true');}
   for(const w of participants)await until(w,'selfHostCall?.state().connected===3','four participant mesh connected',90000);
   for(const w of participants)await js(w,'selfHostCall.toggleMic()');
   for(const w of participants)await until(w,"selfHostCall.stats().then(a=>a.filter(s=>Array.from(s.values()).some(r=>r.type==='inbound-rtp'&&r.kind==='audio'&&r.bytesReceived>1000)).length===3)",'three incoming audio routes per participant',45000);
