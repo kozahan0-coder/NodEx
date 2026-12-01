@@ -1,7 +1,7 @@
 'use strict';
 const {app,BrowserWindow,dialog,session,desktopCapturer,Menu,ipcMain}=require('electron');
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
-const {startTunnel}=require('./tunnel.cjs');
+const {startTunnelWithRetry}=require('./tunnel.cjs');
 const {installNativeMedia}=require('./native-media.cjs');
 app.setName('KozzyChat Self-Hosted');
 const userData=path.join(app.getPath('appData'),'KozzyChat-SelfHosted');fs.mkdirSync(userData,{recursive:true,mode:0o700});app.setPath('userData',userData);
@@ -25,7 +25,7 @@ async function start(){
  service=createApplication({config});server=service.app.listen(0,'127.0.0.1');
  await new Promise((resolve,reject)=>{server.once('listening',resolve);server.once('error',reject);});
  const port=server.address().port,origin='http://127.0.0.1:'+port;
- tunnel=await startTunnel({binary,port,instance,onExit:()=>{if(!closing){dialog.showErrorBox('KozzyChat','Davet tüneli kapandı. Yeni bir sunucu oluşturmak için uygulamayı yeniden aç.');app.quit();}}});
+ tunnel=await startTunnelWithRetry({binary,port,instance,onExit:()=>{if(!closing){dialog.showErrorBox('KozzyChat','Davet tüneli kapandı. Yeni bir sunucu oluşturmak için uygulamayı yeniden aç.');app.quit();}}});
  if(closing){tunnel.stop();return;}
  config.publicOrigin=tunnel.origin;
  const ses=session.fromPartition('kozzy-host-'+instance);

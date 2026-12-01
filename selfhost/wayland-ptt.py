@@ -10,10 +10,16 @@ portal=dbus.Interface(bus.get_object(name,path),'org.freedesktop.portal.GlobalSh
 loop=GLib.MainLoop()
 session=None
 ready=False
+failure=False
 pressed=False
 pressed_at=0
 deadline=time.monotonic()+45
 def token(): return 'k'+uuid.uuid4().hex
+def fail(message):
+    global failure
+    failure=True
+    print('Wayland portal: '+str(message),file=sys.stderr,flush=True)
+    loop.quit()
 def request(method,args,opts,done):
     t=token()
     opts['handle_token']=dbus.String(t)
@@ -22,22 +28,22 @@ def request(method,args,opts,done):
     match=None
     def response(code,result):
         match.remove()
-        if code: loop.quit(); return
+        if code: fail('request denied or cancelled: '+str(code)); return
         try: done(result)
-        except Exception: loop.quit()
+        except Exception as exc: fail(type(exc).__name__+': '+str(exc))
     match=bus.add_signal_receiver(response,signal_name='Response',dbus_interface='org.freedesktop.portal.Request',bus_name=name,path=expected)
-    actual=method(*args,dbus.Dictionary(opts,signature='sv'))
+    actual=method(*args,dbus.Dictionary(opts,signature='sv'),timeout=10)
     if str(actual)!=expected:
         match.remove()
         raise RuntimeError('Unexpected portal request handle')
 def bind_done(result):
     global ready
     ready=any(str(k)=='ptt' for k,v in result.get('shortcuts',[]))
-    if not ready: loop.quit()
+    if not ready: fail('requested shortcut not bound')
 def created(result):
     global session
     session=str(result['session_handle'])
-    shortcuts=dbus.Array([dbus.Struct(('ptt',dbus.Dictionary({'description':dbus.String('KozzyChat hold to talk'),'preferred_trigger':dbus.String('F8')},signature='sv')))],signature='(sa{sv})')
+    shortcuts=dbus.Array([dbus.Struct((dbus.String('ptt'),dbus.Dictionary({'description':dbus.String('KozzyChat hold to talk'),'preferred_trigger':dbus.String('F8')},signature='sv')),signature='sa{sv}')],signature='(sa{sv})')
     request(portal.BindShortcuts,[dbus.ObjectPath(session),shortcuts,''],{},bind_done)
 def activated(s,k,t,opts):
     global pressed,pressed_at
@@ -49,7 +55,7 @@ def deactivated(s,k,t,opts):
     if str(s)==session and str(k)=='ptt': pressed=False
 def tick():
     if not ready:
-        if time.monotonic()>deadline: loop.quit(); return False
+        if time.monotonic()>deadline: fail('permission timeout'); return False
         return True
     # Fail muted after a bounded hold, even if a compositor loses the release event.
     try: print('D' if pressed and time.monotonic()-pressed_at<30 else 'U',flush=True)
@@ -75,3 +81,4 @@ finally:
     if session:
         try: dbus.Interface(bus.get_object(name,session),'org.freedesktop.portal.Session').Close()
         except dbus.DBusException: pass
+if failure: sys.exit(1)

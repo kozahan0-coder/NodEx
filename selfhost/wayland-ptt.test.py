@@ -19,6 +19,7 @@ class Session(dbus.service.Object):
     def Closed(self): pass
 class Portal(dbus.service.Object):
     session=None
+    session_path=None
     def response(self,sender,opts,result):
         p=root+'/request/'+sender[1:].replace('.','_')+'/'+str(opts['handle_token'])
         r=Request(service,p);objects.append(r)
@@ -30,13 +31,15 @@ class Portal(dbus.service.Object):
     @dbus.service.method(iface,in_signature='a{sv}',out_signature='o',sender_keyword='sender')
     def CreateSession(self,opts,sender=None):
         p=root+'/session/'+sender[1:].replace('.','_')+'/'+str(opts['session_handle_token'])
+        self.session_path=p
         self.session=Session(service,p);objects.append(self.session)
         return self.response(sender,opts,{'session_handle':dbus.ObjectPath(p)})
     @dbus.service.method(iface,in_signature='oa(sa{sv})sa{sv}',out_signature='o',sender_keyword='sender')
     def BindShortcuts(self,s,shortcuts,parent,opts,sender=None):
-        assert str(s)==self.session.object_path
+        assert str(s)==self.session_path
         assert str(shortcuts[0][0])=='ptt'
-        r=self.response(sender,opts,{'shortcuts':shortcuts})
+        bound=dbus.Array([dbus.Struct((dbus.String('ptt'),dbus.Dictionary({'description':dbus.String('KozzyChat hold to talk'),'trigger_description':dbus.String('F8')},signature='sv')),signature='sa{sv}')],signature='(sa{sv})')
+        r=self.response(sender,opts,{'shortcuts':bound})
         return r
     @dbus.service.signal(iface,signature='osta{sv}')
     def Activated(self,s,k,t,opts): pass
@@ -57,9 +60,9 @@ def tick():
     except BlockingIOError: data=b''
     except Exception as exc: error=exc;loop.quit();return False
     if state==0 and b'U' in data:
-        p.Activated(dbus.ObjectPath(p.session.object_path),'ptt',dbus.UInt64(1),dbus.Dictionary({},signature='sv'));state=1
+        p.Activated(dbus.ObjectPath(p.session_path),'ptt',dbus.UInt64(1),dbus.Dictionary({},signature='sv'));state=1
     elif state==1 and b'D' in data:
-        p.Deactivated(dbus.ObjectPath(p.session.object_path),'ptt',dbus.UInt64(2),dbus.Dictionary({},signature='sv'));state=2
+        p.Deactivated(dbus.ObjectPath(p.session_path),'ptt',dbus.UInt64(2),dbus.Dictionary({},signature='sv'));state=2
     elif state==2 and b'U' in data:
         p.session.Closed();state=3
     elif state==3 and child.poll() is not None:

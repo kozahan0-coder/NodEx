@@ -33,7 +33,7 @@ async function submit(w,name,value){
 async function run(){
  if(!server.listening)await new Promise((r,j)=>{server.once('listening',r);server.once('error',j);});
  const origin='http://127.0.0.1:'+server.address().port;
- if(publicBinary){publicTunnel=await require('./tunnel.cjs').startTunnel({binary:publicBinary,port:server.address().port,instance:config.selfHostInstance});config.publicOrigin=publicTunnel.origin;}
+ if(publicBinary){publicTunnel=await require('./tunnel.cjs').startTunnelWithRetry({binary:publicBinary,port:server.address().port,instance:config.selfHostInstance});config.publicOrigin=publicTunnel.origin;}
  const caps=await (await fetch(origin+'/api/v4/capabilities')).json();assert.equal(caps.selfHosted,true);assert.equal(caps.publicOrigin,config.publicOrigin);assert.equal((await fetch(origin+'/readyz')).status,200);
  const alice=await open(origin,'host','#host='+code);
  await until(alice,'!!document.querySelector("#selfhost-invite") && membershipActive() && state.verifiedCryptoEpoch===0','host auto registered and created room');
