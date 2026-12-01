@@ -1,0 +1,57 @@
+'use strict';
+const {app,BrowserWindow,dialog,session,desktopCapturer,Menu}=require('electron');
+const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
+const {startTunnel}=require('./tunnel.cjs');
+app.setName('KozzyChat Self-Hosted');
+app.setPath('userData',path.join(app.getPath('appData'),'KozzyChat-SelfHosted'));
+let win,server,service,tunnel,closing=false;
+function stop(){
+ if(closing)return;closing=true;tunnel?.stop();
+ if(server){server.closeAllConnections();server.close();}
+ try{service?.close();}catch{}
+}
+app.on('before-quit',stop);app.on('window-all-closed',()=>app.quit());
+async function start(){
+ const consent=await dialog.showMessageBox({type:'question',title:'KozzyChat 6.0',message:'Arkadaşların için özel sunucu oluştur',detail:'Sunucu bu bilgisayarda çalışır. Geçici HTTPS daveti oluşturulur. Uygulamayı kapatırsan görüşme sona erer. Doğrudan WebRTC bağlantısında katılımcılar IP adreslerini görebilir; bazı ağlarda ses ve ekran bağlantısı kurulamayabilir.',buttons:['Vazgeç','Sunucu oluştur'],defaultId:1,cancelId:0,noLink:true});
+ if(consent.response!==1)return app.quit();
+ const runtime=app.isPackaged?path.join(process.resourcesPath,'host-runtime'):path.resolve(__dirname,'../host-runtime');
+ const binary=path.join(runtime,process.platform==='win32'?'cloudflared.exe':'cloudflared');
+ if(!fs.existsSync(binary))throw Error('Paket içinde Cloudflared bulunamadı.');
+ const {createApplication,configFromEnv}=require(path.join(runtime,'server.js'));
+ const instance=crypto.randomBytes(16).toString('hex'),code=crypto.randomBytes(32).toString('base64url');
+ const dir=path.join(app.getPath('userData'),'sessions',instance);fs.mkdirSync(dir,{recursive:true,mode:0o700});
+ const config={...configFromEnv(),host:'127.0.0.1',port:0,dbFile:path.join(dir,'room.sqlite'),trustProxy:0,instanceAccessCode:code,livekitApiKey:'',livekitApiSecret:'',livekitInternalUrl:'http://127.0.0.1:7880',publicLivekitUrl:'ws://127.0.0.1:7880',mediaTransportPolicy:'standard',relay:null,maxDevices:16,maxGroupMembers:4,maxGroups:1,maxRoomsPerGroup:1,selfHostInstance:instance,publicOrigin:null};
+ service=createApplication({config});server=service.app.listen(0,'127.0.0.1');
+ await new Promise((resolve,reject)=>{server.once('listening',resolve);server.once('error',reject);});
+ const port=server.address().port,origin='http://127.0.0.1:'+port;
+ tunnel=await startTunnel({binary,port,instance,onExit:()=>{if(!closing){dialog.showErrorBox('KozzyChat','Davet tüneli kapandı. Yeni bir sunucu oluşturmak için uygulamayı yeniden aç.');app.quit();}}});
+ if(closing){tunnel.stop();return;}
+ config.publicOrigin=tunnel.origin;
+ const ses=session.fromPartition('kozzy-host-'+instance);
+ const trusted=url=>{try{const u=new URL(url);return u.origin===origin&&u.pathname==='/'&&!u.search;}catch{return false;}};
+ const own=(wc,d)=>win&&!win.isDestroyed()&&wc===win.webContents&&d?.isMainFrame===true&&trusted(d.requestingUrl||origin);
+ ses.setPermissionCheckHandler((wc,p,o,d)=>!!own(wc,d)&&((p==='media'&&d.mediaType==='audio')||p==='display-capture'));
+ ses.setPermissionRequestHandler((wc,p,cb,d)=>cb(!!own(wc,d)&&(p==='display-capture'||p==='media'&&d.mediaTypes?.length===1&&d.mediaTypes[0]==='audio')));
+ ses.setDisplayMediaRequestHandler(async(r,cb)=>{
+  try{
+   const valid=()=>win&&!win.isDestroyed()&&r.frame===win.webContents.mainFrame&&trusted(r.securityOrigin)&&r.userGesture&&r.videoRequested;
+   if(!valid())return cb({});
+   const sources=(await desktopCapturer.getSources({types:['window','screen'],thumbnailSize:{width:0,height:0}})).slice(0,24);
+   const result=await dialog.showMessageBox(win,{type:'question',message:'Paylaşılacak ekranı veya pencereyi seç',buttons:['Vazgeç',...sources.map((s,i)=>String(i+1)+'. '+s.name.replace(/[\r\n&]/g,' ').slice(0,90))],cancelId:0,defaultId:0,noLink:true});
+   const video=sources[result.response-1];if(!valid()||!video)return cb({});
+   if(r.audioRequested&&process.platform==='win32'){
+    const a=await dialog.showMessageBox(win,{type:'warning',message:'Tüm sistem sesini de paylaşmak istiyor musun?',buttons:['Yalnız ekran','Sistem sesini paylaş'],defaultId:0,cancelId:0});
+    if(!valid())return cb({});if(a.response===1)return cb({video,audio:'loopback'});
+   }
+   return cb({video});
+  }catch{cb({});}
+ });
+ ses.on('will-download',e=>e.preventDefault());
+ win=new BrowserWindow({width:1250,height:820,minWidth:800,minHeight:600,title:'KozzyChat 6.0',webPreferences:{session:ses,sandbox:true,contextIsolation:true,nodeIntegration:false,webSecurity:true,devTools:false,backgroundThrottling:false}});
+ win.webContents.setWindowOpenHandler(()=>({action:'deny'}));
+ win.webContents.on('will-navigate',(e,u)=>{if(!trusted(u))e.preventDefault();});
+ win.webContents.on('will-redirect',e=>e.preventDefault());
+ Menu.setApplicationMenu(Menu.buildFromTemplate([{label:'KozzyChat',submenu:[{label:'Sunucuyu kapat',click:()=>app.quit()},{role:'quit'}]}]));
+ await win.loadURL(origin+'/#host='+code);
+}
+if(!app.requestSingleInstanceLock())app.quit();else app.whenReady().then(start).catch(e=>{dialog.showErrorBox('KozzyChat başlatılamadı',String(e.message).slice(0,250));stop();app.quit();});
