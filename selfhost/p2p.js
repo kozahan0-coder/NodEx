@@ -1,0 +1,92 @@
+// Direct WebRTC mesh, with SDP and presence carried in existing MLS ciphertext.
+// No paid relay. Peers see IP addresses; a restrictive NAT may prevent media.
+function createSelfHostCall({deviceId,binding,send,check,members,onTrack,onState,onClose,iceServers=[{urls:'stun:stun.cloudflare.com:3478'}]}){
+ const sessionId=crypto.randomUUID(),peers=new Map(),local={mic:null,screen:null,system:null},kinds=['mic','screen','system'];
+ let closed=false,timer,queue=Promise.resolve(),micOn=false,ptt=false,busy=false;
+ const state=()=>({micOn,ptt,screen:!!local.screen,connected:[...peers.values()].filter(p=>p.pc.connectionState==='connected').length,peers:peers.size});
+ const emit=()=>onState(state());
+ const live=()=>{if(closed)throw Error('Görüşme kapandı');check(binding);};
+ const publish=(kind,fields={})=>{const job=queue.then(()=>{live();return send({type:'p2p-v6',kind,sessionId,roomId:binding.roomId,epoch:binding.epoch,hash:binding.hash,at:Date.now(),...fields});});queue=job.catch(()=>{});return job;};
+ function remove(id){const p=peers.get(id);if(!p)return;peers.delete(id);p.pc.onconnectionstatechange=null;p.pc.close();onTrack(id,null);emit();}
+ function close(reason='Görüşme kapandı'){
+  if(closed)return;
+  try{check(binding);void send({type:'p2p-v6',kind:'bye',sessionId,roomId:binding.roomId,epoch:binding.epoch,hash:binding.hash,at:Date.now()}).catch(()=>{});}catch{}
+  closed=true;clearInterval(timer);
+  for(const t of Object.values(local))t?.stop();for(const id of [...peers.keys()])remove(id);onClose(reason);
+ }
+ async function gather(pc){
+  if(pc.iceGatheringState==='complete')return;
+  await new Promise(resolve=>{let timeout;const end=()=>{clearTimeout(timeout);pc.removeEventListener('icegatheringstatechange',change);resolve();};const change=()=>{if(pc.iceGatheringState==='complete')end();};timeout=setTimeout(end,5000);pc.addEventListener('icegatheringstatechange',change);change();});
+  live();
+ }
+ function makePeer(id,remoteSession,initiator){
+  if(peers.size>=3)throw Error('En fazla dört katılımcı desteklenir.');
+  const pc=new RTCPeerConnection({iceServers,bundlePolicy:'max-bundle'}),p={pc,remoteSession,last:Date.now(),created:Date.now(),slots:[],chain:Promise.resolve()};
+  peers.set(id,p);
+  pc.onconnectionstatechange=()=>{if(closed)return;if(['failed','closed'].includes(pc.connectionState)){remove(id);onState({...state(),error:'Doğrudan bağlantı kurulamadı; NAT veya ağ kısıtı olabilir.'});}else emit();};
+  pc.ontrack=e=>{if(!closed&&peers.get(id)===p){const index=pc.getTransceivers().indexOf(e.transceiver);if(index>=0&&index<3)onTrack(id,e.track,kinds[index]);}};
+  if(initiator)for(const k of kinds)p.slots.push(pc.addTransceiver(k==='screen'?'video':'audio',{direction:'sendrecv'}));
+  return p;
+ }
+ async function tracks(p){
+  for(let i=0;i<kinds.length;i++){
+   const t=p.slots[i];if(!t)throw Error('Medya kanalı eksik');
+   await t.sender.replaceTrack(local[kinds[i]]);
+   if(kinds[i]==='screen'){
+    const v=t.sender.getParameters();if(v.encodings?.length){v.encodings[0].maxBitrate=3500000;v.encodings[0].maxFramerate=60;await t.sender.setParameters(v).catch(()=>{});}
+   }
+  }
+ }
+ async function offer(id,p){
+  await tracks(p);await p.pc.setLocalDescription(await p.pc.createOffer());await gather(p.pc);
+  await publish('offer',{to:id,toSession:p.remoteSession,sdp:p.pc.localDescription.toJSON()});
+ }
+ async function receive(m,id){
+  if(closed)return;live();
+  if(!m||m.type!=='p2p-v6'||m.roomId!==binding.roomId||m.epoch!==binding.epoch||m.hash!==binding.hash||!Number.isFinite(m.at)||Math.abs(Date.now()-m.at)>30000||typeof m.sessionId!=='string'||!/^[a-f0-9-]{36}$/.test(m.sessionId)||id===deviceId||!members().includes(id))return;
+  if(m.kind==='hello'){
+   let p=peers.get(id);
+   if(p&&p.remoteSession!==m.sessionId){remove(id);p=null;}
+   if(p){p.last=Date.now();return;}
+   if(deviceId.localeCompare(id)<0){
+    p=makePeer(id,m.sessionId,true);p.chain=offer(id,p).catch(()=>{remove(id);onState({...state(),error:'Ses bağlantısı hazırlanamadı.'});});
+   }
+   return;
+  }
+  const p=peers.get(id);
+  if(m.kind==='bye'){if(p?.remoteSession===m.sessionId)remove(id);return;}
+  if(m.to!==deviceId||m.toSession!==sessionId||!m.sdp||typeof m.sdp.sdp!=='string'||m.sdp.sdp.length>100000)return;
+  if(m.kind==='offer'&&m.sdp.type==='offer'&&deviceId.localeCompare(id)>0&&!p){
+   const q=makePeer(id,m.sessionId,false);
+   q.chain=(async()=>{await q.pc.setRemoteDescription(m.sdp);q.slots=q.pc.getTransceivers();if(q.slots.length!==3||q.slots[0].receiver.track.kind!=='audio'||q.slots[1].receiver.track.kind!=='video'||q.slots[2].receiver.track.kind!=='audio')throw Error('Unexpected track layout');for(const t of q.slots)t.direction='sendrecv';await tracks(q);await q.pc.setLocalDescription(await q.pc.createAnswer());await gather(q.pc);await publish('answer',{to:id,toSession:q.remoteSession,sdp:q.pc.localDescription.toJSON()});})().catch(()=>remove(id));
+  }else if(m.kind==='answer'&&m.sdp.type==='answer'&&p?.remoteSession===m.sessionId&&deviceId.localeCompare(id)<0){
+   p.chain=p.chain.then(async()=>{if(p.pc.signalingState==='have-local-offer')await p.pc.setRemoteDescription(m.sdp);}).catch(()=>remove(id));
+  }
+ }
+ async function start(){
+  live();await publish('hello');timer=setInterval(()=>{try{live();for(const [id,p] of peers)if(!members().includes(id)||Date.now()-p.last>20000||p.pc.connectionState!=='connected'&&Date.now()-p.created>25000)remove(id);void publish('hello').catch(()=>close('Sinyalleşme kesildi'));}catch{close('MLS üyeliği değişti; yeniden katıl');}},5000);emit();
+ }
+ async function updateTracks(){live();for(const p of peers.values()){if(p.slots.length===3)await tracks(p);}emit();}
+ async function prepareMic(){
+  live();if(local.mic)return;
+  const stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true},video:false});
+  if(closed){stream.getTracks().forEach(t=>t.stop());throw Error('Görüşme kapandı');}
+  local.mic=stream.getAudioTracks()[0];if(!local.mic)throw Error('Mikrofon bulunamadı');
+  local.mic.enabled=false;local.mic.onended=()=>{local.mic=null;micOn=false;emit();};await updateTracks();
+ }
+ function mic(value){if(closed||!local.mic)return;micOn=!!value;local.mic.enabled=micOn;emit();}
+ async function once(fn){if(busy||closed)return;busy=true;try{await fn();}finally{busy=false;}}
+ function toggleMic(){return once(async()=>{if(ptt)return;await prepareMic();mic(!micOn);});}
+ function togglePtt(){return once(async()=>{if(!ptt)await prepareMic();ptt=!ptt;mic(false);emit();});}
+ function screen(){return once(async()=>{
+  live();
+  if(local.screen){local.screen.stop();local.system?.stop();local.screen=local.system=null;return updateTracks();}
+  const stream=await navigator.mediaDevices.getDisplayMedia({video:{width:{ideal:1920},height:{ideal:1080},frameRate:{ideal:60,max:60}},audio:true});
+  if(closed){stream.getTracks().forEach(t=>t.stop());return;}
+  local.screen=stream.getVideoTracks()[0];local.system=stream.getAudioTracks()[0]||null;
+  if(!local.screen){stream.getTracks().forEach(t=>t.stop());throw Error('Ekran seçilmedi');}
+  local.screen.contentHint='motion';
+  local.screen.onended=()=>{local.system?.stop();local.screen=local.system=null;if(!closed)void updateTracks().catch(()=>close());};await updateTracks();
+ });}
+ return {binding,start,receive,close,toggleMic,togglePtt,press:()=>{if(ptt)mic(true);},release:()=>{if(ptt)mic(false);},screen,state,stats:async()=>Promise.all([...peers.values()].map(p=>p.pc.getStats()))};
+}
