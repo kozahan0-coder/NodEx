@@ -57,7 +57,9 @@ def tick():
     return True
 bus.add_signal_receiver(activated,signal_name='Activated',dbus_interface='org.freedesktop.portal.GlobalShortcuts',bus_name=name,path=path)
 bus.add_signal_receiver(deactivated,signal_name='Deactivated',dbus_interface='org.freedesktop.portal.GlobalShortcuts',bus_name=name,path=path)
-bus.add_signal_receiver(lambda *args: loop.quit(),signal_name='Closed',dbus_interface='org.freedesktop.portal.Session',bus_name=name)
+def session_closed(closed_path=None):
+    if str(closed_path)==session: loop.quit()
+bus.add_signal_receiver(session_closed,signal_name='Closed',dbus_interface='org.freedesktop.portal.Session',bus_name=name,path_keyword='closed_path')
 bus.add_signal_receiver(lambda n,o,v: loop.quit() if str(n)==name and not v else None,signal_name='NameOwnerChanged',dbus_interface='org.freedesktop.DBus',arg0=name)
 # New portal versions require a registered host app identity. Older ones may lack this interface.
 try:
