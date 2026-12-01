@@ -60,6 +60,8 @@ async function run(){
    // Require every client to reach the same authenticated epoch; never bypass verification.
    try{await Promise.all(participants.map(participant=>until(participant,'membershipActive() && state.verifiedCryptoEpoch==='+i,'mesh MLS epoch '+i+' '+fixtureNames.get(participant),75000)));}catch(err){await meshSnapshot('epoch-'+i+'-failed');throw err;}
    await meshSnapshot('epoch-'+i+'-verified');
+   const cursor=await js(w,"rpc('cursor.get',{roomId:state.selectedRoom.id})");assert.ok(Number(cursor)>=i,'new member cursor includes own join commit');
+   const msg='before-next-join-'+crypto.randomBytes(8).toString('hex');await js(alice,'els.chatInput.value='+JSON.stringify(msg)+';sendChat({preventDefault(){}})');for(const other of participants.filter(x=>x!==alice))await until(other,'els.messages.textContent.includes('+JSON.stringify(msg)+')','post-join chat at epoch '+i);
   }
   for(const w of participants){
    const text='mesh-epoch3-'+crypto.randomBytes(8).toString('hex');
