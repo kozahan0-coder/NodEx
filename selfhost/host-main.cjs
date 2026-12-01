@@ -1,12 +1,13 @@
 'use strict';
-const {app,BrowserWindow,dialog,session,desktopCapturer,Menu}=require('electron');
+const {app,BrowserWindow,dialog,session,desktopCapturer,Menu,ipcMain}=require('electron');
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const {startTunnel}=require('./tunnel.cjs');
+const {installNativeMedia}=require('./native-media.cjs');
 app.setName('KozzyChat Self-Hosted');
 const userData=path.join(app.getPath('appData'),'KozzyChat-SelfHosted');fs.mkdirSync(userData,{recursive:true,mode:0o700});app.setPath('userData',userData);
-let win,server,service,tunnel,closing=false;
+let win,server,service,tunnel,stopNative,closing=false;
 function stop(){
- if(closing)return;closing=true;tunnel?.stop();
+ if(closing)return;closing=true;stopNative?.();tunnel?.stop();
  if(server){server.closeAllConnections();server.close();}
  try{service?.close();}catch{}
 }
@@ -47,7 +48,8 @@ async function start(){
   }catch{cb({});}
  });
  ses.on('will-download',e=>e.preventDefault());
- win=new BrowserWindow({width:1250,height:820,minWidth:800,minHeight:600,title:'KozzyChat 6.0',webPreferences:{session:ses,sandbox:true,contextIsolation:true,nodeIntegration:false,webSecurity:true,devTools:false,backgroundThrottling:false}});
+ win=new BrowserWindow({width:1250,height:820,minWidth:800,minHeight:600,title:'KozzyChat 6.0',webPreferences:{session:ses,preload:path.join(__dirname,'native-preload.cjs'),sandbox:true,contextIsolation:true,nodeIntegration:false,webSecurity:true,devTools:false,backgroundThrottling:false}});
+ stopNative=installNativeMedia({ipcMain,dialog,win,runtime,trusted});
  win.webContents.setWindowOpenHandler(()=>({action:'deny'}));
  win.webContents.on('will-navigate',(e,u)=>{if(!trusted(u))e.preventDefault();});
  win.webContents.on('will-redirect',e=>e.preventDefault());

@@ -27,6 +27,9 @@ jobs:
           node --check source/kozzychat-v5.0.0-beta.8/public/app.js
           node --check source/kozzychat-v5.0.0-beta.8/server.js
           node --check selfhost/host-main.cjs
+          node --check selfhost/native-media.cjs
+          node --check selfhost/native-preload.cjs
+          node --check selfhost/system-audio-worklet.js
           node --test ci/experimental/group-info-regression.test.cjs
       - name: Install and audit server dependencies
         working-directory: source/kozzychat-v5.0.0-beta.8
@@ -114,6 +117,24 @@ jobs:
             curl --fail --location --retry 2 --output cloudflared.exe https://github.com/cloudflare/cloudflared/releases/download/2026.11.2/cloudflared-windows-amd64.exe
             echo '555b46c85582461d189cac30d14ad05480d612613801be9f110b8ce08c5b2113  cloudflared.exe' | sha256sum -c -
           fi
+      - name: Compile Linux global PTT helper
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libx11-dev
+          cc -O2 -Wall -Wextra selfhost/ptt.c -lX11 -o source/kozzychat-v5.0.0-beta.8/host-runtime/kozzy-ptt
+          chmod 755 source/kozzychat-v5.0.0-beta.8/host-runtime/kozzy-ptt
+      - name: Compile Windows global PTT helper
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+          $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $vs) { throw 'MSVC not found' }
+          $dev = Join-Path $vs 'VC/Auxiliary/Build/vcvars64.bat'
+          $cmd = 'call "' + $dev + '" && cl /nologo /O2 /W4 selfhost\ptt.c /Fe:source\kozzychat-v5.0.0-beta.8\host-runtime\kozzy-ptt.exe user32.lib'
+          cmd.exe /d /c $cmd
+          if ($LASTEXITCODE -ne 0) { throw 'PTT build failed' }
       - name: Prepare Windows installer tooling
         if: runner.os == 'Windows'
         shell: pwsh
@@ -133,10 +154,12 @@ jobs:
           test -f "../desktop-dist/KozzyChat-$platform-x64/resources/host-runtime/server.js"
           if [[ "$RUNNER_OS" == Linux ]]; then
             test -x ../desktop-dist/KozzyChat-linux-x64/resources/host-runtime/cloudflared
+            test -x ../desktop-dist/KozzyChat-linux-x64/resources/host-runtime/kozzy-ptt
             bash build-deb.sh
             dpkg-deb --info ../desktop-dist/*.deb
           else
             test -f ../desktop-dist/KozzyChat-win32-x64/resources/host-runtime/cloudflared.exe
+            test -f ../desktop-dist/KozzyChat-win32-x64/resources/host-runtime/kozzy-ptt.exe
             ISCC.exe windows-installer.iss
           fi
       - uses: actions/upload-artifact@v4

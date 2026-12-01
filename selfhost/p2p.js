@@ -2,7 +2,7 @@
 // No paid relay. Peers see IP addresses; a restrictive NAT may prevent media.
 function createSelfHostCall({deviceId,binding,send,check,members,onTrack,onState,onClose,iceServers=[{urls:'stun:stun.cloudflare.com:3478'}]}){
  const sessionId=crypto.randomUUID(),peers=new Map(),local={mic:null,screen:null,system:null},kinds=['mic','screen','system'];
- let closed=false,timer,queue=Promise.resolve(),micOn=false,ptt=false,busy=false,micPipeline=null,signalFailures=0;
+ let closed=false,timer,queue=Promise.resolve(),micOn=false,ptt=false,busy=false,micPipeline=null,systemPipeline=null,signalFailures=0;
  const failed=()=>{if(++signalFailures>=12)close('Sinyalleşme uzun süre kesildi; yeniden katıl.');else onState({...state(),error:'Bağlantı kesildi, yeniden deneniyor…'});};
  const state=()=>({micOn,ptt,screen:!!local.screen,systemAudio:!!local.system,noiseMode:micPipeline?.mode||'off',connected:[...peers.values()].filter(p=>p.pc.connectionState==='connected').length,peers:peers.size});
  const emit=()=>onState(state());
@@ -13,7 +13,7 @@ function createSelfHostCall({deviceId,binding,send,check,members,onTrack,onState
   if(closed)return;
   try{check(binding);void send({type:'p2p-v6',kind:'bye',sessionId,roomId:binding.roomId,epoch:binding.epoch,hash:binding.hash,at:Date.now()}).catch(()=>{});}catch{}
   closed=true;clearInterval(timer);
-  micPipeline?.stop();micPipeline=null;for(const t of Object.values(local))t?.stop();for(const id of [...peers.keys()])remove(id);onClose(reason);
+  micPipeline?.stop();micPipeline=null;systemPipeline?.stop();systemPipeline=null;void window.kozzyNative?.audioStop().catch(()=>{});for(const t of Object.values(local))t?.stop();for(const id of [...peers.keys()])remove(id);onClose(reason);
  }
  async function gather(pc){
   if(pc.iceGatheringState==='complete')return;
@@ -85,14 +85,19 @@ function createSelfHostCall({deviceId,binding,send,check,members,onTrack,onState
  function togglePtt(){return once(async()=>{if(!ptt)await prepareMic();ptt=!ptt;mic(false);emit();});}
  function screen(){return once(async()=>{
   live();
-  if(local.screen){local.screen.onended=null;local.screen.stop();local.system?.stop();local.screen=local.system=null;return updateTracks();}
+  if(local.screen){local.screen.onended=null;local.screen.stop();systemPipeline?.stop();systemPipeline=null;local.system?.stop();local.screen=local.system=null;return updateTracks();}
   const stream=await navigator.mediaDevices.getDisplayMedia({video:{width:{ideal:1920},height:{ideal:1080},frameRate:{ideal:60,max:60}},audio:true});
   if(closed){stream.getTracks().forEach(t=>t.stop());return;}
   local.screen=stream.getVideoTracks()[0];local.system=stream.getAudioTracks()[0]||null;
   if(!local.screen){stream.getTracks().forEach(t=>t.stop());throw Error('Ekran seçilmedi');}
   local.screen.contentHint='motion';
+  if(!local.system&&window.kozzyNative?.platform==='linux'){
+   systemPipeline=await createSelfHostLinuxAudio(()=>{local.system=null;systemPipeline=null;if(!closed)void updateTracks().catch(()=>close());});
+   if(closed||!local.screen||local.screen.readyState==='ended'){systemPipeline?.stop();systemPipeline=null;stream.getTracks().forEach(t=>t.stop());local.screen=local.system=null;return;}
+   local.system=systemPipeline?.track||null;
+  }
   if(local.system)local.system.onended=()=>{local.system=null;if(!closed)void updateTracks().catch(()=>close());};
-  local.screen.onended=()=>{local.system?.stop();local.screen=local.system=null;if(!closed)void updateTracks().catch(()=>close());};await updateTracks();
+  local.screen.onended=()=>{systemPipeline?.stop();systemPipeline=null;local.system?.stop();local.screen=local.system=null;if(!closed)void updateTracks().catch(()=>close());};await updateTracks();
  });}
  return {binding,start,receive,close,toggleMic,togglePtt,press:()=>{if(ptt)mic(true);},release:()=>{if(ptt)mic(false);},screen,state,stats:async()=>Promise.all([...peers.values()].map(p=>p.pc.getStats()))};
 }

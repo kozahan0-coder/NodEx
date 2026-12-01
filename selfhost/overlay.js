@@ -1,5 +1,8 @@
 // Reuse existing MLS room and one-use invite UI.
-let selfHostCall=null,selfHostOpening=false;
+let selfHostCall=null,selfHostOpening=false,selfHostGlobalPtt=false;
+function stopGlobalPtt(){selfHostGlobalPtt=false;selfHostCall?.release();void window.kozzyNative?.pttStop().catch(()=>{});}
+window.kozzyNative?.onPtt(down=>{if(!selfHostGlobalPtt||!selfHostCall)return;if(down===null){selfHostGlobalPtt=false;selfHostCall.release();selfHostControls(selfHostCall.state());}else if(down)selfHostCall.press();else selfHostCall.release();});
+async function toggleSelfHostPtt(call){await call.togglePtt();if(!call.state().ptt){stopGlobalPtt();selfHostControls(call.state());return;}if(window.kozzyNative){selfHostGlobalPtt=await window.kozzyNative.pttStart().catch(()=>false);if(selfHostCall!==call||!call.state().ptt){stopGlobalPtt();return;}selfHostControls(call.state());if(!selfHostGlobalPtt)toast('Global bas-konuş bu oturumda desteklenmiyor; pencere içinde V kullan.','error');}}
 function selfBinding(){
  const r=state.roomStatus?.room;
  if(!r||r.id!==state.selectedRoom?.id||r.cryptoState!=='ACTIVE'||state.roomStatus.pendingCommit||!membershipActive()||state.verifiedCryptoEpoch!==r.currentEpoch||state.verifiedCryptoRoomId!==r.id)throw Error('Önce güvenli oda üyeliği gerekli.');
@@ -36,7 +39,7 @@ function selfHostControls(s){
  els.joinRoom.classList.add('hidden');els.leaveMedia.classList.remove('hidden');els.renewMedia.classList.add('hidden');
  els.mic.disabled=s.ptt;els.ptt.disabled=false;els.camera.disabled=true;els.screen.disabled=false;
  els.mic.textContent=s.micOn?'🔇 Mikrofonu kapat':'🎙 Mikrofonu aç';els.ptt.textContent=s.ptt?'Bas-konuşu kapat':'Bas-konuş (V)';els.screen.textContent=s.screen?'🖥 Paylaşımı durdur':'🖥 Ekran paylaş';
- els.mediaStatus.textContent=s.error||('Doğrudan şifreli bağlantı · '+s.connected+' bağlı / '+s.peers+' eş · '+(s.ptt?'V ile konuş':'mikrofon '+(s.micOn?'açık':'kapalı'))+(s.noiseMode==='rnnoise'?' · RNNoise':s.noiseMode==='browser'?' · Tarayıcı gürültü engelleme':'')+(s.screen?(s.systemAudio?' · Ekran + sistem sesi':' · Ekran (sistem sesi yok)'):''));
+ els.mediaStatus.textContent=s.error||('Doğrudan şifreli bağlantı · '+s.connected+' bağlı / '+s.peers+' eş · '+(s.ptt?(selfHostGlobalPtt?'F8 ile global konuş':'V ile konuş'):'mikrofon '+(s.micOn?'açık':'kapalı'))+(s.noiseMode==='rnnoise'?' · RNNoise':s.noiseMode==='browser'?' · Tarayıcı gürültü engelleme':'')+(s.screen?(s.systemAudio?' · Ekran + sistem sesi':' · Ekran (sistem sesi yok)'):''));
 }
 function stopSelfHost(){const c=selfHostCall;selfHostCall=null;c?.close();}
 async function connectSelfHost(){
@@ -56,7 +59,7 @@ async function connectSelfHost(){
      const label=document.createElement('strong');label.textContent=shortId(id)+' · '+kind;
      const el=document.createElement(kind==='screen'?'video':'audio');el.autoplay=true;el.playsInline=true;el.controls=true;el.srcObject=new MediaStream([track]);tile.append(label,el);tiles.set(key,tile);els.mediaGrid.append(tile);updateMediaEmpty();
      el.play().catch(()=>els.audioUnlock.classList.remove('hidden'));
-    },onState:selfHostControls,onClose(reason){if(selfHostCall===call)selfHostCall=null;for(const t of tiles.values())t.remove();tiles.clear();updateMediaEmpty();els.joinRoom.classList.remove('hidden');els.leaveMedia.classList.add('hidden');els.mediaStatus.textContent=reason;for(const b of [els.mic,els.ptt,els.screen,els.camera])b.disabled=true;}
+    },onState:selfHostControls,onClose(reason){stopGlobalPtt();if(selfHostCall===call)selfHostCall=null;for(const t of tiles.values())t.remove();tiles.clear();updateMediaEmpty();els.joinRoom.classList.remove('hidden');els.leaveMedia.classList.add('hidden');els.mediaStatus.textContent=reason;for(const b of [els.mic,els.ptt,els.screen,els.camera])b.disabled=true;}
    });
    selfHostCall=call;try{await call.start();}catch(e){call.close();throw e;}
   }});
@@ -64,9 +67,9 @@ async function connectSelfHost(){
 }
 function bindSelfHost(){
  const route=(el,fn)=>el.addEventListener('click',e=>{if(!state.capabilities?.selfHosted)return;e.stopImmediatePropagation();if(selfHostCall)Promise.resolve(fn(selfHostCall)).catch(err=>toast(err.message,'error'));},true);
- route(els.mic,c=>c.toggleMic());route(els.ptt,c=>c.togglePtt());route(els.screen,c=>c.screen());route(els.leaveMedia,c=>c.close());route(els.camera,()=>{});route(els.renewMedia,()=>{});route(els.audioUnlock,()=>{for(const e of els.mediaGrid.querySelectorAll('audio,video'))e.play().catch(()=>{});els.audioUnlock.classList.add('hidden');});
- window.addEventListener('keydown',e=>{if(selfHostCall&&e.code==='KeyV'&&!e.repeat&&!PushToTalk.editable(e.target)){e.preventDefault();selfHostCall.press();}});
- window.addEventListener('keyup',e=>{if(e.code==='KeyV')selfHostCall?.release();});
- window.addEventListener('blur',()=>selfHostCall?.release());window.addEventListener('offline',()=>{selfHostCall?.release();els.mediaStatus.textContent='Ağ kesildi; bağlantı yeniden deneniyor…';});window.addEventListener('pagehide',stopSelfHost);document.addEventListener('visibilitychange',()=>{if(document.hidden)selfHostCall?.release();});document.addEventListener('focusin',e=>{if(PushToTalk.editable(e.target))selfHostCall?.release();});
+ route(els.mic,c=>c.toggleMic());route(els.ptt,toggleSelfHostPtt);route(els.screen,c=>c.screen());route(els.leaveMedia,c=>c.close());route(els.camera,()=>{});route(els.renewMedia,()=>{});route(els.audioUnlock,()=>{for(const e of els.mediaGrid.querySelectorAll('audio,video'))e.play().catch(()=>{});els.audioUnlock.classList.add('hidden');});
+ window.addEventListener('keydown',e=>{if(selfHostCall&&!selfHostGlobalPtt&&e.code==='KeyV'&&!e.repeat&&!PushToTalk.editable(e.target)){e.preventDefault();selfHostCall.press();}});
+ window.addEventListener('keyup',e=>{if(e.code==='KeyV'&&!selfHostGlobalPtt)selfHostCall?.release();});
+ window.addEventListener('blur',()=>{if(!selfHostGlobalPtt)selfHostCall?.release();});window.addEventListener('offline',()=>{selfHostCall?.release();els.mediaStatus.textContent='Ağ kesildi; bağlantı yeniden deneniyor…';});window.addEventListener('pagehide',stopSelfHost);document.addEventListener('visibilitychange',()=>{if(document.hidden&&!selfHostGlobalPtt)selfHostCall?.release();});document.addEventListener('focusin',e=>{if(PushToTalk.editable(e.target)&&!selfHostGlobalPtt)selfHostCall?.release();});
 }
 bindSelfHost();
