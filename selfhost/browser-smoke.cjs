@@ -43,16 +43,27 @@ async function run(){
  const message='v6-browser-'+crypto.randomBytes(8).toString('hex');
  await js(alice,'els.chatInput.value='+JSON.stringify(message)+';sendChat({preventDefault(){}})');
  await until(bob,'els.messages.textContent.includes('+JSON.stringify(message)+')','encrypted chat decrypted');
+ const reply='v6-reply-'+crypto.randomBytes(8).toString('hex');
+ await js(bob,'els.chatInput.value='+JSON.stringify(reply)+';sendChat({preventDefault(){}})');
+ await until(alice,'els.messages.textContent.includes('+JSON.stringify(reply)+')','guest encrypted reply decrypted');
  // Both explicitly consent to a direct connection. No real STUN/TURN provider.
  await js(alice,'connectSelfHost()');
  await until(alice,'els.modal.open && els.modalTitle.textContent==="Sesli görüşme"','host media consent');
  await js(alice,'els.modalSubmit.click();true');
+ // Guest explicitly joins rather than depending on unsolicited consent prompts.
+ await js(bob,'(async()=>{if(!els.modal.open&&!selfHostCall)await connectSelfHost();return true;})()');
  await until(bob,'els.modal.open && els.modalTitle.textContent==="Sesli görüşme"','guest media consent',40000);
  await js(bob,'els.modalSubmit.click();true');
  for(const w of [alice,bob])await until(w,'selfHostCall?.state().connected===1','actual local WebRTC connection',60000);
  await js(alice,'selfHostCall.toggleMic()');
  await until(alice,'selfHostCall?.state().micOn===true','synthetic microphone active');
  await until(bob,"selfHostCall.stats().then(a=>a.some(s=>Array.from(s.values()).some(r=>r.type==='inbound-rtp'&&r.kind==='audio'&&r.bytesReceived>1000)))",'actual audio RTP received',25000);
+ await js(alice,'selfHostCall.togglePtt()');
+ await until(alice,'selfHostCall?.state().ptt===true && selfHostCall.state().micOn===false','push-to-talk starts muted');
+ await js(alice,'selfHostCall.press();true');
+ await until(alice,'selfHostCall?.state().micOn===true','push-to-talk press unmutes');
+ await js(alice,'selfHostCall.release();true');
+ await until(alice,'selfHostCall?.state().micOn===false','push-to-talk release mutes');
  await js(alice,'stopSelfHost();true');
  await until(bob,'selfHostCall?.state().connected===0','peer withdrawal stops call',30000);
  console.log('V6_BROWSER_RESULT '+JSON.stringify({pass:true,checks,scope:'local two Electron renderers, synthetic microphone, no real tunnel or cross-network media'}));
