@@ -4,7 +4,12 @@ const selfHostProfiles=Object.freeze({
  gaming:{width:1920,height:1080,fps:60,bitrate:8500000,hint:'motion',preference:'maintain-framerate'},
  detail:{width:1920,height:1080,fps:30,bitrate:6000000,hint:'detail',preference:'maintain-resolution'}
 });
-const selfHostSettings={profile:'gaming',mic:'',speaker:'',noise:true};
+const selfHostSettings={profile:'gaming',mic:'',speaker:'',noise:true,codec:'auto'};
+function selfHostPreferCodec(transceiver){
+ const pref=selfHostSettings.codec;if(pref==='auto'||typeof transceiver.setCodecPreferences!=='function')return;
+ const list=RTCRtpReceiver.getCapabilities('video')?.codecs||[];const name='video/'+pref;
+ const chosen=list.filter(c=>c.mimeType.toLowerCase()===name.toLowerCase());if(chosen.length)try{transceiver.setCodecPreferences([...chosen,...list.filter(c=>!chosen.includes(c))]);}catch{}
+}
 function selfHostVideoProfile(){return selfHostProfiles[selfHostSettings.profile]||selfHostProfiles.gaming;}
 async function selfHostTuneVideo(sender,peerCount){
  if(!sender.track)return;
@@ -25,22 +30,23 @@ function selfHostReport(reports){
   const outbound=[...s.values()].find(r=>r.type==='outbound-rtp'&&r.kind==='video');
   const inbound=[...s.values()].find(r=>r.type==='inbound-rtp'&&r.kind==='video');
   const local=selected?s.get(selected.localCandidateId):null,remote=selected?s.get(selected.remoteCandidateId):null;
-  result.push({rttMs:Number.isFinite(selected?.currentRoundTripTime)?Math.round(selected.currentRoundTripTime*1000):null,route:local?.candidateType&&remote?.candidateType?local.candidateType+'/'+remote.candidateType:'pending',outWidth:outbound?.frameWidth||0,outHeight:outbound?.frameHeight||0,outFps:Math.round(outbound?.framesPerSecond||0),inWidth:inbound?.frameWidth||0,inHeight:inbound?.frameHeight||0,inFps:Math.round(inbound?.framesPerSecond||0),limit:outbound?.qualityLimitationReason||'none',encoder:outbound?.encoderImplementation||'unknown'});
+  result.push({rttMs:Number.isFinite(selected?.currentRoundTripTime)?Math.round(selected.currentRoundTripTime*1000):null,route:local?.candidateType&&remote?.candidateType?local.candidateType+'/'+remote.candidateType:'pending',outWidth:outbound?.frameWidth||0,outHeight:outbound?.frameHeight||0,outFps:Math.round(outbound?.framesPerSecond||0),inWidth:inbound?.frameWidth||0,inHeight:inbound?.frameHeight||0,inFps:Math.round(inbound?.framesPerSecond||0),limit:outbound?.qualityLimitationReason||'none',encoder:outbound?.encoderImplementation||'unknown',codec:outbound?.codecId?s.get(outbound.codecId)?.mimeType||'unknown':'unknown',powerEfficientEncoder:outbound?.powerEfficientEncoder??null});
  }
  return result;
 }
 async function selfHostApplySpeaker(el){if(typeof el.setSinkId==='function')await el.setSinkId(selfHostSettings.speaker);}
 async function selfHostOpenSettings(){
  const devices=await navigator.mediaDevices.enumerateDevices();
- const html='<div class="stack"><label>Görüntü profili<select name="profile"><option value="gaming">Oyun · 1080p60 hedefi</option><option value="detail">Metin · 1080p30 hedefi</option><option value="economy">Ekonomik · 720p30</option></select></label><label>Mikrofon<select name="mic"></select></label><label>Ses çıkışı<select name="speaker"></select></label><label><input type="checkbox" name="noise"> RNNoise (kapalıysa tarayıcı filtresi)</label><p>Ses aygıtı ve filtre değişikliği sonraki mikrofon açılışında uygulanır. Paylaşım profilini değiştirmek için paylaşımı yeniden başlat.</p></div>';
+ const html='<div class="stack"><label>Görüntü profili<select name="profile"><option value="gaming">Oyun · 1080p60 hedefi</option><option value="detail">Metin · 1080p30 hedefi</option><option value="economy">Ekonomik · 720p30</option></select></label><label>Video kodlayıcı tercihi<select name="codec"><option value="auto">Otomatik (önerilen)</option><option value="H264">H.264 (donanım desteği varsa)</option><option value="VP9">VP9</option><option value="AV1">AV1 (destek varsa)</option></select></label><label>Mikrofon<select name="mic"></select></label><label>Ses çıkışı<select name="speaker"></select></label><label><input type="checkbox" name="noise"> RNNoise (kapalıysa tarayıcı filtresi)</label><p>Ses aygıtı ve filtre değişikliği sonraki mikrofon açılışında uygulanır. Paylaşım profilini değiştirmek için paylaşımı, kodlayıcı tercihi için görüşmeyi yeniden başlat.</p></div>';
  openModal({title:'Ses ve görüntü ayarları',html,submit:'Kaydet',onSubmit:async form=>{
   const p=String(form.get('profile'));if(!(p in selfHostProfiles))throw Error('Geçersiz profil');
-  selfHostSettings.profile=p;selfHostSettings.mic=String(form.get('mic')||'');selfHostSettings.speaker=String(form.get('speaker')||'');selfHostSettings.noise=form.get('noise')==='on';
+  selfHostSettings.profile=p;const codec=String(form.get('codec'));selfHostSettings.codec=['auto','H264','VP9','AV1'].includes(codec)?codec:'auto';selfHostSettings.mic=String(form.get('mic')||'');selfHostSettings.speaker=String(form.get('speaker')||'');selfHostSettings.noise=form.get('noise')==='on';
   let failures=0;for(const el of els.mediaGrid.querySelectorAll('audio,video'))try{await selfHostApplySpeaker(el);}catch{failures++;}
   if(failures)toast('Seçilen ses çıkışı kullanılamadı; tarayıcı izinlerini kontrol et.','error');
  }});
  const root=els.modal;
  root.querySelector('[name=profile]').value=selfHostSettings.profile;
+ root.querySelector('[name=codec]').value=selfHostSettings.codec;
  root.querySelector('[name=noise]').checked=selfHostSettings.noise;
  for(const [name,kind] of [['mic','audioinput'],['speaker','audiooutput']]){
   const select=root.querySelector('[name='+name+']');select.add(new Option('Sistem varsayılanı',''));let n=0;

@@ -26,7 +26,7 @@ function createSelfHostCall({deviceId,binding,send,check,members,onTrack,onState
   peers.set(id,p);
   pc.onconnectionstatechange=()=>{if(closed)return;if(['failed','closed'].includes(pc.connectionState)){remove(id,p);onState({...state(),error:'Doğrudan bağlantı kesildi; yeniden deneniyor.'});}else {p.disconnectedAt=pc.connectionState==='disconnected'?(p.disconnectedAt||Date.now()):0;emit();}};
   pc.ontrack=e=>{if(!closed&&peers.get(id)===p){const index=pc.getTransceivers().indexOf(e.transceiver);if(index>=0&&index<3)onTrack(id,e.track,kinds[index]);}};
-  if(initiator)for(const k of kinds)p.slots.push(pc.addTransceiver(k==='screen'?'video':'audio',{direction:'sendrecv'}));
+  if(initiator)for(const k of kinds){const t=pc.addTransceiver(k==='screen'?'video':'audio',{direction:'sendrecv'});if(k==='screen')selfHostPreferCodec(t);p.slots.push(t);}
   return p;
  }
  async function tracks(p){
@@ -59,7 +59,7 @@ function createSelfHostCall({deviceId,binding,send,check,members,onTrack,onState
    if(p?.remoteSession===m.sessionId&&p.attempt===m.attempt)return;
    if(p)remove(id,p);
    const q=makePeer(id,m.sessionId,false);q.attempt=m.attempt;
-   q.chain=(async()=>{await q.pc.setRemoteDescription(m.sdp);q.slots=q.pc.getTransceivers();if(q.slots.length!==3||q.slots[0].receiver.track.kind!=='audio'||q.slots[1].receiver.track.kind!=='video'||q.slots[2].receiver.track.kind!=='audio')throw Error('Unexpected track layout');for(const t of q.slots)t.direction='sendrecv';await tracks(q);await q.pc.setLocalDescription(await q.pc.createAnswer());await gather(q.pc);if(peers.get(id)===q)await publish('answer',{to:id,toSession:q.remoteSession,attempt:q.attempt,sdp:q.pc.localDescription.toJSON()});})().catch(()=>remove(id,q));
+   q.chain=(async()=>{await q.pc.setRemoteDescription(m.sdp);q.slots=q.pc.getTransceivers();if(q.slots.length!==3||q.slots[0].receiver.track.kind!=='audio'||q.slots[1].receiver.track.kind!=='video'||q.slots[2].receiver.track.kind!=='audio')throw Error('Unexpected track layout');for(const t of q.slots)t.direction='sendrecv';selfHostPreferCodec(q.slots[1]);await tracks(q);await q.pc.setLocalDescription(await q.pc.createAnswer());await gather(q.pc);if(peers.get(id)===q)await publish('answer',{to:id,toSession:q.remoteSession,attempt:q.attempt,sdp:q.pc.localDescription.toJSON()});})().catch(()=>remove(id,q));
   }else if(m.kind==='answer'&&m.sdp.type==='answer'&&p?.remoteSession===m.sessionId&&p.attempt===m.attempt&&deviceId.localeCompare(id)<0){
    p.chain=p.chain.then(async()=>{if(p.pc.signalingState==='have-local-offer')await p.pc.setRemoteDescription(m.sdp);}).catch(()=>remove(id,p));
   }

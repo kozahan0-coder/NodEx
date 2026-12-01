@@ -9,7 +9,8 @@ const {createApplication,configFromEnv}=require(path.join(root,'server.js'));
 const dir=fs.mkdtempSync(path.join(os.tmpdir(),'kozzy-v6-fixture-')),code=crypto.randomBytes(32).toString('base64url');
 const config={...configFromEnv(),dbFile:path.join(dir,'room.sqlite'),instanceAccessCode:code,mediaTransportPolicy:'standard',relay:null,livekitApiKey:'',livekitApiSecret:'',selfHostInstance:'b'.repeat(32),publicOrigin:'https://fixture.trycloudflare.com',trustProxy:0,maxGroups:1,maxRoomsPerGroup:1,maxGroupMembers:4};
 const service=createApplication({config}),server=service.app.listen(0,'127.0.0.1');
-const wins=[],checks=[];
+const wins=[],checks=[];let publicTunnel=null;
+const publicBinary=process.env.KOZZY_PUBLIC_BROWSER||'';
 const delay=n=>new Promise(r=>setTimeout(r,n)),js=(w,s)=>w.webContents.executeJavaScript(s,true);
 async function until(w,expr,label,ms=45000){
  const end=Date.now()+ms;while(Date.now()<end){if(await js(w,expr).catch(()=>false)){checks.push(label);return;}await delay(250);}
@@ -31,6 +32,7 @@ async function submit(w,name,value){
 async function run(){
  if(!server.listening)await new Promise((r,j)=>{server.once('listening',r);server.once('error',j);});
  const origin='http://127.0.0.1:'+server.address().port;
+ if(publicBinary){publicTunnel=await require('./tunnel.cjs').startTunnel({binary:publicBinary,port:server.address().port,instance:config.selfHostInstance});config.publicOrigin=publicTunnel.origin;}
  const caps=await (await fetch(origin+'/api/v4/capabilities')).json();assert.equal(caps.selfHosted,true);assert.equal(caps.publicOrigin,config.publicOrigin);assert.equal((await fetch(origin+'/readyz')).status,200);
  const alice=await open(origin,'host','#host='+code);
  await until(alice,'!!document.querySelector("#selfhost-invite") && membershipActive() && state.verifiedCryptoEpoch===0','host auto registered and created room');
@@ -40,7 +42,7 @@ async function run(){
  await js(alice,'els.modal.querySelector("[name=profile]").value="gaming";els.modalSubmit.click();true');
  await until(alice,'!els.modal.open && selfHostSettings.profile==="gaming"','RC1 media settings saved');
  const invite=await js(alice,"(async()=>{const s=await rpc('invite.secret');await api(ACTION.INSTANCE_QUICK_INVITE_CREATE,{inviteId:await rpc('id.random',{prefix:'qinv'}),tokenHash:s.tokenHash,groupId:state.selectedGroup.id,roomId:state.selectedRoom.id,role:'member',expiresAt:Date.now()+600000});return s.token})()");
- const bob=await open(origin,'guest','#quick='+invite);await submit(bob,'nickname','Test misafir');
+ const bob=await open(publicTunnel?.origin||origin,'guest','#quick='+invite);await submit(bob,'nickname','Test misafir');
  await until(bob,'membershipActive() && state.verifiedCryptoEpoch===1','guest joined MLS without access code',75000);
  await until(alice,'membershipActive() && state.verifiedCryptoEpoch===1','host confirmed guest MLS epoch');
  await noExternalIce(bob);
@@ -50,6 +52,7 @@ async function run(){
  const reply='v6-reply-'+crypto.randomBytes(8).toString('hex');
  await js(bob,'els.chatInput.value='+JSON.stringify(reply)+';sendChat({preventDefault(){}})');
  await until(alice,'els.messages.textContent.includes('+JSON.stringify(reply)+')','guest encrypted reply decrypted');
+ if(publicTunnel){assert.equal(await js(bob,'window.isSecureContext'),true);console.log('V6_PUBLIC_BROWSER_RESULT '+JSON.stringify({pass:true,checks,scope:'real HTTPS guest through Quick Tunnel; MLS chat both directions; no cross-network media'}));return;}
  // Both explicitly consent to a direct connection. No real STUN/TURN provider.
  await js(alice,'connectSelfHost()');
  await until(alice,'els.modal.open && els.modalTitle.textContent==="Sesli görüşme"','host media consent');
@@ -90,6 +93,6 @@ async function run(){
  await until(bob,'selfHostCall?.state().connected===0','peer withdrawal stops call',30000);
  console.log('V6_BROWSER_RESULT '+JSON.stringify({pass:true,checks,scope:'local two Electron renderers, synthetic microphone and screen/audio, local reconnect, no real tunnel or cross-network media'}));
 }
-function end(code){for(const w of wins)if(!w.isDestroyed())w.destroy();server.closeAllConnections();server.close(()=>{try{service.close();fs.rmSync(dir,{recursive:true,force:true});}catch{}app.exit(code);});setTimeout(()=>app.exit(code),3000).unref();}
+function end(code){publicTunnel?.stop();for(const w of wins)if(!w.isDestroyed())w.destroy();server.closeAllConnections();server.close(()=>{try{service.close();fs.rmSync(dir,{recursive:true,force:true});}catch{}app.exit(code);});setTimeout(()=>app.exit(code),3000).unref();}
 const watchdog=setTimeout(()=>{console.error('V6 browser timeout',JSON.stringify(checks));end(1);},360000);
 app.whenReady().then(run).then(()=>{clearTimeout(watchdog);end(0);}).catch(e=>{clearTimeout(watchdog);console.error('V6 browser integration failed:',String(e.message).replace(/#(?:host|quick)=[A-Za-z0-9_-]+/g,'#[redacted]'),JSON.stringify(checks));end(1);});
