@@ -10,5 +10,19 @@
    throw Error('MLS üyelik olayının başlangıç sırası doğrulanamadı.');
   return event.sequence;
  }
- return Object.freeze({validate});
+ // cursor.advance intentionally refuses jumps. Only the verified own join
+ // receipt authorizes initializing the prefix, and only before activation.
+ async function initialize({sequence,read,advance}){
+  if(!Number.isSafeInteger(sequence)||sequence<1||sequence>20000)throw Error('Invalid MLS join cursor boundary');
+  let current=Number(await read())||0;
+  if(!Number.isSafeInteger(current)||current<0||current>sequence)throw Error('Invalid local MLS join cursor');
+  while(current<sequence){
+   await advance(current+1);
+   const next=Number(await read());
+   if(next!==current+1)throw Error('MLS join cursor was not persisted sequentially');
+   current=next;
+  }
+  return current;
+ }
+ return Object.freeze({validate,initialize});
 });
