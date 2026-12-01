@@ -68,8 +68,17 @@ async function run(){
    await js(w,'els.chatInput.value='+JSON.stringify(text)+';sendChat({preventDefault(){}})');
    for(const other of participants.filter(x=>x!==w))await until(other,'els.messages.textContent.includes('+JSON.stringify(text)+')','epoch 3 MLS message delivered to '+fixtureNames.get(other));
   }
-  for(const w of participants){await js(w,'(async()=>{if(!els.modal.open&&!selfHostCall)await connectSelfHost();return true;})()');await until(w,'els.modal.open && els.modalTitle.textContent==="Sesli görüşme"','mesh participant consent');await js(w,'els.modalSubmit.click();true');}
-  for(const w of participants)await until(w,'selfHostCall?.state().connected===3','four participant mesh connected',90000);
+  try{
+   // Retain the existing guest consent dialogs deliberately: they were opened
+   // at earlier MLS epochs. Submitting each must bind to the current room.
+   for(const w of participants){await js(w,'(async()=>{if(!els.modal.open&&!selfHostCall)await connectSelfHost();return true;})()');await until(w,'els.modal.open && els.modalTitle.textContent==="Sesli görüşme"','mesh participant consent '+fixtureNames.get(w));await js(w,'els.modalSubmit.click();true');
+    await until(w,'selfHostCall?.binding.epoch===3 && selfHostCall.binding.active.length===4 && !els.modal.open','consent bound to current verified four-member MLS room '+fixtureNames.get(w),20000);
+   }
+   await Promise.all(participants.map(w=>until(w,'selfHostCall?.state().connected===3','four participant mesh connected '+fixtureNames.get(w),90000)));
+  }catch(err){
+   for(const w of participants){const d=await js(w,"({call:selfHostCall?{epoch:selfHostCall.binding.epoch,memberCount:selfHostCall.binding.active.length,state:selfHostCall.state()}:null,modal:els.modal.open,modalTitle:els.modalTitle.textContent,pcs:(window.testPeers||[]).map(p=>({connection:p.connectionState,ice:p.iceConnectionState,signaling:p.signalingState}))})").catch(()=>({unavailable:true}));console.log('V6_MESH_MEDIA_DIAGNOSTIC '+JSON.stringify({participant:fixtureNames.get(w),...d}));}
+   throw err;
+  }
   for(const w of participants)await js(w,'selfHostCall.toggleMic()');
   for(const w of participants)await until(w,"selfHostCall.stats().then(a=>a.filter(s=>Array.from(s.values()).some(r=>r.type==='inbound-rtp'&&r.kind==='audio'&&r.bytesReceived>1000)).length===3)",'three incoming audio routes per participant',45000);
   const before=process.memoryUsage().rss;await delay(soakMs);

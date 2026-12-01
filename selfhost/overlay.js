@@ -55,9 +55,18 @@ async function connectSelfHost(){
  selfHostOpening=true;
  try{
   if(!await verifyRoomCryptoState(state.roomStatus.room,{force:true}))throw Error('MLS oda doğrulaması gerekli');
-  const binding=selfBinding();
-  openModal({title:'Sesli görüşme',html:'<div class="stack"><p>Doğrudan bağlantıda katılımcılar birbirlerinin IP adreslerini görebilir. Mikrofon başlangıçta kapalıdır. Ücretsiz STUN ile bağlantı mümkün değilse görüşme kurulamayabilir. İsteğe bağlı kendi TURN röleni ayarlardan tanımlayabilirsin.</p></div>',submit:'Görüşmeye katıl',onSubmit:async()=>{
-   if(selfHostCall)return;sameSelfBinding(binding);
+  const roomId=selfBinding().roomId;
+  openModal({title:'Sesli görüşme',html:'<div class="stack"><p>Doğrudan bağlantıda katılımcılar birbirlerinin IP adreslerini görebilir. Onay verdiğinde aynı odanın güncel, doğrulanmış üyeleriyle bağlantı kurulur. Mikrofon başlangıçta kapalıdır. Ücretsiz STUN ile bağlantı mümkün değilse görüşme kurulamayabilir. İsteğe bağlı kendi TURN röleni ayarlardan tanımlayabilirsin.</p></div>',submit:'Görüşmeye katıl',onSubmit:async()=>{
+   if(selfHostCall)return;
+   // An invitation may have opened this consent dialog at an older epoch.
+   // Consent is for the current verified members of this same room, never a
+   // captured stale MLS epoch or a different room.
+   if(state.selectedRoom?.id!==roomId)throw Error('Oda değişti; görüşmeye yeniden katıl.');
+   await refreshRoomStatusOnly();
+   if(state.selectedRoom?.id!==roomId||!membershipActive())throw Error('Oda üyeliği değişti.');
+   if(!await verifyRoomCryptoState(state.roomStatus.room,{force:true}))throw Error('Güncel MLS oda doğrulaması gerekli.');
+   const binding=selfBinding();if(binding.roomId!==roomId)throw Error('Oda değişti.');
+   if(selfHostCall)return;
    const tiles=new Map();
    const call=createSelfHostCall({deviceId:state.identity.deviceId,binding,send:selfSignal,check:sameSelfBinding,members:()=>binding.active,
     onTrack(id,track,kind){
