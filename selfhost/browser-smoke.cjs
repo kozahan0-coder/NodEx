@@ -10,7 +10,8 @@ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'kozzy-v6-fixture-')),code=crypto
 const config={...configFromEnv(),dbFile:path.join(dir,'room.sqlite'),instanceAccessCode:code,mediaTransportPolicy:'standard',relay:null,livekitApiKey:'',livekitApiSecret:'',selfHostInstance:'b'.repeat(32),publicOrigin:'https://fixture.trycloudflare.com',trustProxy:0,maxGroups:1,maxRoomsPerGroup:1,maxGroupMembers:4};
 const service=createApplication({config}),server=service.app.listen(0,'127.0.0.1');
 const wins=[],checks=[];let publicTunnel=null;
-const publicBinary=process.env.KOZZY_PUBLIC_BROWSER||'';
+const publicBinary=process.env.KOZZY_PUBLIC_BROWSER||'',meshMode=process.env.KOZZY_MESH4==='1',relayMode=process.env.KOZZY_TEST_RELAY==='1';
+const soakMs=Math.max(60000,Math.min(7200000,Number(process.env.KOZZY_SOAK_MS)||60000));
 const delay=n=>new Promise(r=>setTimeout(r,n)),js=(w,s)=>w.webContents.executeJavaScript(s,true);
 async function until(w,expr,label,ms=45000){
  const end=Date.now()+ms;while(Date.now()<end){if(await js(w,expr).catch(()=>false)){checks.push(label);return;}await delay(250);}
@@ -24,7 +25,7 @@ async function open(origin,name,hash){
  const w=new BrowserWindow({show:false,webPreferences:{session:ses,sandbox:true,contextIsolation:true,nodeIntegration:false,backgroundThrottling:false}});
  wins.push(w);await w.loadURL(origin+'/'+hash);return w;
 }
-async function noExternalIce(w){await js(w,'(()=>{const original=createSelfHostCall;createSelfHostCall=o=>original({...o,iceServers:[]});const PC=window.RTCPeerConnection;window.testPeers=[];window.RTCPeerConnection=class extends PC{constructor(...a){super(...a);window.testPeers.push(this);}};return true;})()');}
+async function noExternalIce(w){const options=relayMode?{iceServers:[{urls:'turn:127.0.0.1:34789?transport=udp',username:'fixture',credential:'fixture-local-only'}],iceTransportPolicy:'relay'}:{iceServers:[],iceTransportPolicy:'all'};await js(w,'(()=>{const original=createSelfHostCall;createSelfHostCall=o=>original({...o,...'+JSON.stringify(options)+'});const PC=window.RTCPeerConnection;window.testPeers=[];window.RTCPeerConnection=class extends PC{constructor(...a){super(...a);window.testPeers.push(this);}};return true;})()');}
 async function submit(w,name,value){
  await until(w,'!!document.querySelector("input[name='+name+']")','form '+name);
  await js(w,'document.querySelector("input[name='+name+']").value='+JSON.stringify(value)+';document.querySelector("#modal-submit").click();true');
@@ -46,6 +47,21 @@ async function run(){
  await until(bob,'membershipActive() && state.verifiedCryptoEpoch===1','guest joined MLS without access code',75000);
  await until(alice,'membershipActive() && state.verifiedCryptoEpoch===1','host confirmed guest MLS epoch');
  await noExternalIce(bob);
+ if(meshMode){
+  const participants=[alice,bob];
+  for(let i=2;i<4;i++){
+   const token=await js(alice,"(async()=>{const s=await rpc('invite.secret');await api(ACTION.INSTANCE_QUICK_INVITE_CREATE,{inviteId:await rpc('id.random',{prefix:'qinv'}),tokenHash:s.tokenHash,groupId:state.selectedGroup.id,roomId:state.selectedRoom.id,role:'member',expiresAt:Date.now()+600000});return s.token})()");
+   const w=await open(origin,'guest'+i,'#quick='+token);await submit(w,'nickname','Test '+i);participants.push(w);await noExternalIce(w);
+   for(const participant of participants)await until(participant,'membershipActive() && state.verifiedCryptoEpoch==='+i,'mesh MLS epoch '+i,75000);
+  }
+  for(const w of participants){await js(w,'connectSelfHost()');await until(w,'els.modal.open && els.modalTitle.textContent==="Sesli görüşme"','mesh participant consent');await js(w,'els.modalSubmit.click();true');}
+  for(const w of participants)await until(w,'selfHostCall?.state().connected===3','four participant mesh connected',90000);
+  for(const w of participants)await js(w,'selfHostCall.toggleMic()');
+  for(const w of participants)await until(w,"selfHostCall.stats().then(a=>a.filter(s=>Array.from(s.values()).some(r=>r.type==='inbound-rtp'&&r.kind==='audio'&&r.bytesReceived>1000)).length===3)",'three incoming audio routes per participant',45000);
+  const before=process.memoryUsage().rss;await delay(soakMs);
+  for(const w of participants)await until(w,'selfHostCall?.state().connected===3','four participant soak connection',30000);
+  console.log('V6_MESH4_RESULT '+JSON.stringify({pass:true,checks,soakMs,mainRssBefore:before,mainRssAfter:process.memoryUsage().rss,scope:'four local Electron renderers, synthetic microphone; no real hardware or WAN'}));return;
+ }
  const message='v6-browser-'+crypto.randomBytes(8).toString('hex');
  await js(alice,'els.chatInput.value='+JSON.stringify(message)+';sendChat({preventDefault(){}})');
  await until(bob,'els.messages.textContent.includes('+JSON.stringify(message)+')','encrypted chat decrypted');
@@ -62,6 +78,7 @@ async function run(){
  await until(bob,'els.modal.open && els.modalTitle.textContent==="Sesli görüşme"','guest media consent',40000);
  await js(bob,'els.modalSubmit.click();true');
  for(const w of [alice,bob])await until(w,'selfHostCall?.state().connected===1','actual local WebRTC connection',60000);
+ if(relayMode){for(const w of [alice,bob])await until(w,"selfHostCall.stats().then(selfHostReport).then(r=>r.length===1&&r[0].route==='relay/relay')",'forced TURN relay pair',30000);}
  await js(alice,'selfHostCall.toggleMic()');
  await until(alice,'selfHostCall?.state().micOn===true','synthetic microphone active');
  await until(alice,'selfHostCall?.state().noiseMode==="rnnoise"','bundled RNNoise active',15000);
@@ -87,12 +104,12 @@ async function run(){
  await js(initiator,"(()=>{const p=window.testPeers.find(p=>p.connectionState==='connected');if(!p)throw Error('no connection');p.close();p.onconnectionstatechange?.();return true;})()");
  await until(initiator,"window.testPeers.length>=2 && selfHostCall?.state().connected===1",'mesh reconnects after lost peer',60000);
  for(const w of [alice,bob])await until(w,'selfHostCall?.state().connected===1','both peers recovered',30000);
- await delay(60000);
+ await delay(soakMs);
  for(const w of [alice,bob])await until(w,'selfHostCall?.state().connected===1','60 second recovered call remains connected');
  await js(alice,'stopSelfHost();true');
  await until(bob,'selfHostCall?.state().connected===0','peer withdrawal stops call',30000);
  console.log('V6_BROWSER_RESULT '+JSON.stringify({pass:true,checks,scope:'local two Electron renderers, synthetic microphone and screen/audio, local reconnect, no real tunnel or cross-network media'}));
 }
 function end(code){publicTunnel?.stop();for(const w of wins)if(!w.isDestroyed())w.destroy();server.closeAllConnections();server.close(()=>{try{service.close();fs.rmSync(dir,{recursive:true,force:true});}catch{}app.exit(code);});setTimeout(()=>app.exit(code),3000).unref();}
-const watchdog=setTimeout(()=>{console.error('V6 browser timeout',JSON.stringify(checks));end(1);},360000);
+const watchdog=setTimeout(()=>{console.error('V6 browser timeout',JSON.stringify(checks));end(1);},Math.max(360000,soakMs+360000));
 app.whenReady().then(run).then(()=>{clearTimeout(watchdog);end(0);}).catch(e=>{clearTimeout(watchdog);console.error('V6 browser integration failed:',String(e.message).replace(/#(?:host|quick)=[A-Za-z0-9_-]+/g,'#[redacted]'),JSON.stringify(checks));end(1);});

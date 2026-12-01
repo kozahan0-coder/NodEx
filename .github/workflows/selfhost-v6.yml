@@ -4,6 +4,11 @@ on:
     branches: [v6-self-hosted]
     paths: ['selfhost/**', '.github/workflows/selfhost-v6.yml']
   workflow_dispatch:
+    inputs:
+      extended_soak:
+        description: Run a two-hour four-participant synthetic soak
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:
@@ -12,7 +17,7 @@ concurrency:
 jobs:
   validation:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 160
     steps:
       - uses: actions/checkout@v4
         with:
@@ -82,6 +87,22 @@ jobs:
         run: |
           set -euo pipefail
           timeout 375s xvfb-run -a "$GITHUB_WORKSPACE/source/kozzychat-v5.0.0-beta.8/desktop/node_modules/.bin/electron" "$GITHUB_WORKSPACE/selfhost/browser-smoke.cjs" 2>&1 | tee v6-browser.log
+      - name: Four-participant MLS mesh and sustained audio
+        run: |
+          set -euo pipefail
+          soak=60000
+          limit=420
+          if [[ "${{ inputs.extended_soak }}" == true ]]; then soak=7200000; limit=7560; fi
+          KOZZY_MESH4=1 KOZZY_SOAK_MS="$soak" timeout "${limit}s" xvfb-run -a "$GITHUB_WORKSPACE/source/kozzychat-v5.0.0-beta.8/desktop/node_modules/.bin/electron" "$GITHUB_WORKSPACE/selfhost/browser-smoke.cjs" 2>&1 | tee v6-mesh4.log
+      - name: Local authenticated TURN relay-only transport
+        run: |
+          set -euo pipefail
+          sudo apt-get install -y coturn
+          turnserver -n --no-cli --no-tls --no-dtls --fingerprint --lt-cred-mech --realm=kozzy-fixture --user=fixture:fixture-local-only --listening-port=34789 --listening-ip=127.0.0.1 --relay-ip=127.0.0.1 --allow-loopback-peers --min-port=50000 --max-port=50100 --log-file=stdout > "$RUNNER_TEMP/kozzy-turn.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          sleep 2
+          KOZZY_TEST_RELAY=1 timeout 375s xvfb-run -a "$GITHUB_WORKSPACE/source/kozzychat-v5.0.0-beta.8/desktop/node_modules/.bin/electron" "$GITHUB_WORKSPACE/selfhost/browser-smoke.cjs" 2>&1 | tee v6-relay.log
       - name: Public HTTPS guest and MLS chat
         run: |
           set -euo pipefail
@@ -96,6 +117,8 @@ jobs:
           path: |
             v6-browser.log
             v6-public-browser.log
+            v6-mesh4.log
+            v6-relay.log
           if-no-files-found: warn
   installers:
     needs: validation
