@@ -1,0 +1,6 @@
+'use strict';
+const {test}=require('node:test'),assert=require('node:assert/strict'),policy=require('./network-policy.js');
+const turn={turnUrl:'turns:relay.example:5349?transport=tcp',turnUser:'alice',turnSecret:'test-only',relayOnly:true};
+test('relay-only never includes public STUN and refuses missing TURN',()=>{assert.deepEqual(policy.ice(turn),{iceServers:[{urls:turn.turnUrl,username:turn.turnUser,credential:turn.turnSecret}],iceTransportPolicy:'relay'});assert.throws(()=>policy.ice({relayOnly:true}));assert.equal(policy.ice({}).iceTransportPolicy,'all');});
+test('valid TURN UDP and TLS TCP; reject injection, invalid port, unsupported URL and TLS UDP',()=>{policy.validate('turn:127.0.0.1:3478?transport=udp','a','b');policy.validate(turn.turnUrl,'a','b');for(const url of ['turn:host:0','turn:host:65536','turn:host/path','turn:host?transport=sctp','turns:host?transport=udp','turn:host\n','https://host','turn:user@host','turn:host?transport=tcp&extra=1'])assert.throws(()=>policy.validate(url,'a','b'),url);});
+test('any changed ICE credential, address or privacy policy requires new call',()=>{assert.equal(policy.changed(turn,{...turn}),false);for(const [k,v] of Object.entries({turnUrl:'turn:other',turnUser:'b',turnSecret:'different',relayOnly:false}))assert.equal(policy.changed(turn,{...turn,[k]:v}),true);});

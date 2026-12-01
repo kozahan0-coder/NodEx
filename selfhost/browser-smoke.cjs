@@ -81,7 +81,25 @@ async function run(){
   }
   for(const w of participants)await js(w,'selfHostCall.toggleMic()');
   for(const w of participants)await until(w,"selfHostCall.stats().then(a=>a.filter(s=>Array.from(s.values()).some(r=>r.type==='inbound-rtp'&&r.kind==='audio'&&r.bytesReceived>1000)).length===3)",'three incoming audio routes per participant',45000);
-  const before=process.memoryUsage().rss;await delay(soakMs);
+  const before=process.memoryUsage().rss;
+  // Measure the entire Electron process tree, not only the main process.
+  const metrics=()=>{const rows=app.getAppMetrics();return {processes:rows.length,workingSetKiB:rows.reduce((n,r)=>n+(r.memory?.workingSetSize||0),0),privateKiB:rows.reduce((n,r)=>n+(r.memory?.privateBytes||0),0)};};
+  async function sample(){
+   const results=await Promise.all(participants.map(w=>js(w,`(async()=>{const call=selfHostCall;if(!call||call.state().connected!==3||!call.state().micOn||call.binding.epoch!==3)return null;
+    const pcs=window.testPeers.filter(p=>p.connectionState==='connected');return Promise.all(pcs.map(async p=>{const r=await p.getTransceivers()[0].receiver.getStats();return Array.from(r.values()).filter(x=>x.type==='inbound-rtp'&&x.kind==='audio').reduce((n,x)=>n+(x.bytesReceived||0),0);}));
+   })()`)));
+   for(const r of results)assert.ok(Array.isArray(r)&&r.length===3&&r.every(n=>Number.isFinite(n)&&n>0),'all 12 incoming microphone RTP routes remain active');
+   return results;
+  }
+  const started=Date.now(),initial=metrics();let peak=initial.workingSetKiB,previous=await sample(),samples=0,lastLog=started;
+  while(Date.now()-started<soakMs){
+   await delay(Math.min(10000,Math.max(1,soakMs-(Date.now()-started))));
+   const current=await sample();
+   for(let i=0;i<4;i++)for(let j=0;j<3;j++)assert.ok(current[i][j]>previous[i][j],'microphone RTP stopped during soak: participant '+i+' route '+j);
+   previous=current;samples++;const m=metrics();peak=Math.max(peak,m.workingSetKiB);
+   if(Date.now()-lastLog>=60000||Date.now()-started>=soakMs){console.log('V6_SOAK_SAMPLE '+JSON.stringify({elapsedMs:Date.now()-started,samples,...m,peakWorkingSetKiB:peak}));lastLog=Date.now();}
+  }
+  console.log('V6_SOAK_SUMMARY '+JSON.stringify({elapsedMs:Date.now()-started,samples,initial,final:metrics(),peakWorkingSetKiB:peak,scope:'synthetic local four participant RTP; samples every 10 seconds'}));
   for(const w of participants)await until(w,'selfHostCall?.state().connected===3','four participant soak connection',30000);
   console.log('V6_MESH4_RESULT '+JSON.stringify({pass:true,checks,soakMs,mainRssBefore:before,mainRssAfter:process.memoryUsage().rss,scope:'four local Electron renderers, synthetic microphone; no real hardware or WAN'}));return;
  }
@@ -129,7 +147,13 @@ async function run(){
  for(const w of [alice,bob])await until(w,'selfHostCall?.state().connected===1','both peers recovered',30000);
  await delay(soakMs);
  for(const w of [alice,bob])await until(w,'selfHostCall?.state().connected===1','60 second recovered call remains connected');
- await js(alice,'stopSelfHost();true');
+ if(!relayMode){
+  await js(alice,'selfHostOpenSettings()');
+  await until(alice,'!!els.modal.querySelector("[name=relayOnly]")','TURN privacy settings form');
+  await js(alice,'els.modal.querySelector("[name=turnUrl]").value="turns:relay.example:5349?transport=tcp";els.modal.querySelector("[name=turnUser]").value="fixture";els.modal.querySelector("[name=turnSecret]").value="fixture-local-only";els.modal.querySelector("[name=relayOnly]").checked=true;els.modalSubmit.click();true');
+  await until(alice,'!selfHostCall && !els.modal.open && selfHostSettings.relayOnly && selfHostIceOptions().iceTransportPolicy==="relay" && selfHostIceOptions().iceServers.length===1','changing relay privacy closes existing direct call');
+  await until(alice,'window.testPeers.every(p=>p.connectionState==="closed")','old direct peer connections closed');
+ }else await js(alice,'stopSelfHost();true');
  await until(bob,'selfHostCall?.state().connected===0','peer withdrawal stops call',30000);
  console.log('V6_BROWSER_RESULT '+JSON.stringify({pass:true,checks,scope:'local two Electron renderers, synthetic microphone and screen/audio, local reconnect, no real tunnel or cross-network media'}));
 }

@@ -5,15 +5,7 @@ const selfHostProfiles=Object.freeze({
  detail:{width:1920,height:1080,fps:30,bitrate:6000000,hint:'detail',preference:'maintain-resolution'}
 });
 const selfHostSettings={profile:'gaming',mic:'',speaker:'',noise:true,codec:'auto',turnUrl:'',turnUser:'',turnSecret:'',relayOnly:false};
-function selfHostIceOptions(){
- const servers=[{urls:'stun:stun.cloudflare.com:3478'},{urls:'stun:stun.l.google.com:19302'}];
- if(selfHostSettings.turnUrl)servers.push({urls:selfHostSettings.turnUrl,username:selfHostSettings.turnUser,credential:selfHostSettings.turnSecret});
- return {iceServers:servers,iceTransportPolicy:selfHostSettings.relayOnly&&selfHostSettings.turnUrl?'relay':'all'};
-}
-function selfHostValidateTurn(url,user,secret){
- if(!url){if(user||secret)throw Error('TURN adresi gerekli');return;}
- if(!/^turns?:[a-zA-Z0-9.-]+(?::[0-9]{1,5})?(?:\\?transport=(?:udp|tcp))?$/.test(url)||url.length>256||user.length>256||secret.length>512||!user||!secret)throw Error('Geçerli TURN adresi, kullanıcı adı ve parola gerekli.');
-}
+function selfHostIceOptions(){return KozzyNetworkPolicy.ice(selfHostSettings);}
 function selfHostPreferCodec(transceiver){
  const pref=selfHostSettings.codec;if(pref==='auto'||typeof transceiver.setCodecPreferences!=='function')return;
  const list=RTCRtpReceiver.getCapabilities('video')?.codecs||[];const name='video/'+pref;
@@ -46,10 +38,15 @@ function selfHostReport(reports){
 async function selfHostApplySpeaker(el){if(typeof el.setSinkId==='function')await el.setSinkId(selfHostSettings.speaker);}
 async function selfHostOpenSettings(){
  const devices=await navigator.mediaDevices.enumerateDevices();
- const html='<div class="stack"><label>Görüntü profili<select name="profile"><option value="gaming">Oyun · 1080p60 hedefi</option><option value="detail">Metin · 1080p30 hedefi</option><option value="economy">Ekonomik · 720p30</option></select></label><label>Video kodlayıcı tercihi<select name="codec"><option value="auto">Otomatik (önerilen)</option><option value="H264">H.264 (donanım desteği varsa)</option><option value="VP9">VP9</option><option value="AV1">AV1 (destek varsa)</option></select></label><label>Mikrofon<select name="mic"></select></label><label>Ses çıkışı<select name="speaker"></select></label><label><input type="checkbox" name="noise"> RNNoise (kapalıysa tarayıcı filtresi)</label><details><summary>İsteğe bağlı TURN rölesi</summary><p>Varsayılan ücretsiz bağlantı doğrudandır. Kendi TURN sunucun varsa yalnız bu oturum için gir; kimlik bilgileri diğer katılımcılara gönderilmez. Röle operatörü bağlantı bilgilerini görebilir.</p><label>TURN adresi<input name="turnUrl" placeholder="turns:relay.example:5349?transport=tcp" autocomplete="off"></label><label>Kullanıcı adı<input name="turnUser" autocomplete="off"></label><label>Parola<input type="password" name="turnSecret" autocomplete="new-password"></label><label><input type="checkbox" name="relayOnly"> Yalnız röle (doğrudan IP adaylarını kapat)</label></details><p>Ses aygıtı ve filtre değişikliği sonraki mikrofon açılışında uygulanır. Paylaşım profilini değiştirmek için paylaşımı, kodlayıcı tercihi için görüşmeyi yeniden başlat.</p></div>';
+ const html='<div class="stack"><label>Görüntü profili<select name="profile"><option value="gaming">Oyun · 1080p60 hedefi</option><option value="detail">Metin · 1080p30 hedefi</option><option value="economy">Ekonomik · 720p30</option></select></label><label>Video kodlayıcı tercihi<select name="codec"><option value="auto">Otomatik (önerilen)</option><option value="H264">H.264 (donanım desteği varsa)</option><option value="VP9">VP9</option><option value="AV1">AV1 (destek varsa)</option></select></label><label>Mikrofon<select name="mic"></select></label><label>Ses çıkışı<select name="speaker"></select></label><label><input type="checkbox" name="noise"> RNNoise (kapalıysa tarayıcı filtresi)</label><details><summary>İsteğe bağlı TURN rölesi</summary><p>Varsayılan ücretsiz bağlantı doğrudandır. Kendi TURN sunucun varsa yalnız bu oturum için gir; kimlik bilgileri diğer katılımcılara gönderilmez. Röle operatörü bağlantı bilgilerini görebilir.</p><label>TURN adresi<input name="turnUrl" placeholder="turns:relay.example:5349?transport=tcp" autocomplete="off"></label><label>Kullanıcı adı<input name="turnUser" autocomplete="off"></label><label>Parola<input type="password" name="turnSecret" autocomplete="new-password"></label><label><input type="checkbox" name="relayOnly"> Yalnız röle (doğrudan IP adaylarını kapat)</label></details><p>Ses aygıtı ve filtre değişikliği sonraki mikrofon açılışında uygulanır. Paylaşım profilini değiştirmek için paylaşımı, kodlayıcı tercihi için görüşmeyi yeniden başlat. TURN veya röle gizlilik ayarı değişirse mevcut görüşme kapatılır; yeni bağlantı için tekrar onay ver.</p></div>';
  openModal({title:'Ses ve görüntü ayarları',html,submit:'Kaydet',onSubmit:async form=>{
   const p=String(form.get('profile'));if(!(p in selfHostProfiles))throw Error('Geçersiz profil');
-  const turnUrl=String(form.get('turnUrl')||'').trim(),turnUser=String(form.get('turnUser')||''),turnSecret=String(form.get('turnSecret')||'');selfHostValidateTurn(turnUrl,turnUser,turnSecret);if(form.get('relayOnly')==='on'&&!turnUrl)throw Error('Yalnız röle için TURN adresi gerekli.');Object.assign(selfHostSettings,{turnUrl,turnUser,turnSecret,relayOnly:form.get('relayOnly')==='on'});
+  const nextNetwork={turnUrl:String(form.get('turnUrl')||'').trim(),turnUser:String(form.get('turnUser')||''),turnSecret:String(form.get('turnSecret')||''),relayOnly:form.get('relayOnly')==='on'};
+  KozzyNetworkPolicy.validate(nextNetwork.turnUrl,nextNetwork.turnUser,nextNetwork.turnSecret,nextNetwork.relayOnly);
+  const reconnect=KozzyNetworkPolicy.changed(selfHostSettings,nextNetwork)&&!!selfHostCall;
+  if(reconnect)stopSelfHost();
+  Object.assign(selfHostSettings,nextNetwork);
+  if(reconnect)toast('Ağ ayarı değişti. Yeni bağlantı için görüşmeye tekrar katıl.');
   selfHostSettings.profile=p;const codec=String(form.get('codec'));selfHostSettings.codec=['auto','H264','VP9','AV1'].includes(codec)?codec:'auto';selfHostSettings.mic=String(form.get('mic')||'');selfHostSettings.speaker=String(form.get('speaker')||'');selfHostSettings.noise=form.get('noise')==='on';
   let failures=0;for(const el of els.mediaGrid.querySelectorAll('audio,video'))try{await selfHostApplySpeaker(el);}catch{failures++;}
   if(failures)toast('Seçilen ses çıkışı kullanılamadı; tarayıcı izinlerini kontrol et.','error');
