@@ -169,7 +169,22 @@ jobs:
           npm ci --no-audit --no-fund
           npm audit --audit-level=high
           if [[ "$RUNNER_OS" == Linux ]]; then platform=linux; else platform=win32; fi
-          ./node_modules/.bin/electron-packager . KozzyChat --platform="$platform" --arch=x64 --electron-version=45.5.0 --asar --out=../desktop-dist --overwrite --extra-resource=../host-runtime
+          # Use verified release ZIPs; do not depend on expiring redirected checksum URLs.
+          zipdir="$RUNNER_TEMP/kozzy-electron"
+          mkdir -p "$zipdir"
+          file="electron-v45.5.0-$platform-x64.zip"
+          if [[ "$platform" == linux ]]; then
+            digest=36b44cd0c3d355ee74557bea2353e4539f96e1a09733a52a052bd093134a6142
+          else
+            digest=20155c8b8aa5b1f575f3757bdf21490e0bac2f19a65a26ce9ba99bcf9f2c69bd
+          fi
+          for attempt in 1 2 3; do
+            if curl --fail --location --retry 2 --output "$zipdir/$file" "https://github.com/electron/electron/releases/download/v45.5.0/$file?attempt=$attempt-$(date +%s)" && printf '%s  %s\n' "$digest" "$zipdir/$file" | sha256sum -c -; then break; fi
+            rm -f "$zipdir/$file"
+            sleep 3
+          done
+          printf '%s  %s\n' "$digest" "$zipdir/$file" | sha256sum -c -
+          ./node_modules/.bin/electron-packager . KozzyChat --platform="$platform" --arch=x64 --electron-version=45.5.0 --electron-zip-dir="$zipdir" --asar --out=../desktop-dist --overwrite --extra-resource=../host-runtime
           test -f "../desktop-dist/KozzyChat-$platform-x64/resources/host-runtime/server.js"
           if [[ "$RUNNER_OS" == Linux ]]; then
             test -x ../desktop-dist/KozzyChat-linux-x64/resources/host-runtime/cloudflared
@@ -190,8 +205,10 @@ jobs:
         run: |
           sudo apt-get install -y xvfb xauth ./kozzychat-selfhost_*.deb
           dpkg-query -L kozzychat-selfhost | grep -E '(/usr/bin/|/host-runtime/kozzy-ptt$|/chrome-sandbox$)'
-          test -x /usr/bin/kozzychat-selfhost
-          test -x /opt/kozzychat-selfhost/resources/host-runtime/kozzy-ptt
+          namei -l /usr/bin/kozzychat-selfhost /opt/kozzychat-selfhost/resources/host-runtime/kozzy-ptt
+          stat -c '%a %U:%G %n' /usr/bin/kozzychat-selfhost /opt/kozzychat-selfhost/KozzyChat /opt/kozzychat-selfhost/chrome-sandbox /opt/kozzychat-selfhost/resources/host-runtime/kozzy-ptt
+          test -x /usr/bin/kozzychat-selfhost || { echo 'Launcher not executable'; exit 1; }
+          test -x /opt/kozzychat-selfhost/resources/host-runtime/kozzy-ptt || { echo 'PTT helper not executable'; exit 1; }
           test "$(dpkg-query -W -f='${Version}' kozzychat-selfhost)" = '6.0.0~rc.1'
           timeout 45s xvfb-run -a /usr/bin/kozzychat-selfhost --verify-install | tee "$RUNNER_TEMP/kozzy-install.log"
           grep -q KOZZY_INSTALL_OK "$RUNNER_TEMP/kozzy-install.log"

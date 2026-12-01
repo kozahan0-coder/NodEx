@@ -8,6 +8,9 @@ trap 'rm -rf -- "$stage"' EXIT
 app="$stage/opt/kozzychat-selfhost"
 mkdir -p "$app" "$stage/DEBIAN" "$stage/usr/bin" "$stage/usr/share/applications" "$stage/etc/apparmor.d"
 cp -a "$src/." "$app/"
+# mktemp starts at 0700; archive root and public directories must be traversable.
+chmod 755 "$stage" "$stage/opt" "$app" "$stage/usr" "$stage/usr/bin" "$stage/usr/share" "$stage/usr/share/applications" "$stage/etc" "$stage/etc/apparmor.d" "$app/resources" "$app/resources/host-runtime"
+chmod 755 "$app/KozzyChat" "$app/resources/host-runtime/kozzy-ptt" "$app/resources/host-runtime/cloudflared"
 test -x "$app/KozzyChat"
 test -x "$app/resources/host-runtime/kozzy-ptt"
 test -x "$app/resources/host-runtime/cloudflared"

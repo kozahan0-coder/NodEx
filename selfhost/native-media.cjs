@@ -22,12 +22,27 @@ function installNativeMedia({ipcMain,dialog,win,runtime,trusted}){
  ipcMain.handle('v6:audio-start',async e=>{
   if(!valid(e)||process.platform!=='linux')return false;
   stopAudio();const generation=audioGeneration;
-  const r=await dialog.showMessageBox(win,{type:'warning',title:'Sistem sesi paylaşımı',message:'Varsayılan ses çıkışının tüm sesini paylaş?',detail:'Oyunlar, bildirimler ve diğer uygulamalar dahil. Yalnızca seçilen pencerenin sesini ayırmaz.',buttons:['Hayır','Sistem sesini paylaş'],defaultId:0,cancelId:0,noLink:true});
-  if(r.response!==1||generation!==audioGeneration||!valid(e))return false;
   try{
-   const {stdout}=await exec('pactl',['get-default-sink'],{timeout:3000,maxBuffer:4096});const sink=stdout.trim();
-   if(!/^[A-Za-z0-9_.:-]{1,200}$/.test(sink)||generation!==audioGeneration||!valid(e))return false;
-   const child=spawn('parec',['--device='+sink+'.monitor','--raw','--format=float32le','--rate=48000','--channels=2','--latency-msec=40'],{stdio:['ignore','pipe','ignore'],shell:false});audio=child;let rest=Buffer.alloc(0),settled=false;
+   const list=async kind=>JSON.parse((await exec('pactl',['-f','json','list',kind],{timeout:3000,maxBuffer:1024*1024})).stdout);
+   const inputs=await list('sink-inputs').catch(()=>[]);
+   const candidates=inputs.filter(x=>Number.isInteger(x.index)&&Number.isInteger(x.sink)&&!x.corked&&x.properties?.['application.name']&&!/kozzychat/i.test(x.properties['application.name'])).slice(0,20);
+   const title=x=>String(x.properties['application.name']).replace(/[\r\n&]/g,' ').slice(0,70)+' (#'+x.index+')';
+   const r=await dialog.showMessageBox(win,{type:'warning',title:'Ses paylaşımı',message:'Paylaşılacak ses kaynağını seç',detail:'Uygulama seçersen yalnızca o ses akışı hedeflenir. Tüm sistem sesi seçeneği bildirimleri ve diğer uygulamaları da paylaşabilir.',buttons:['Hayır','Tüm sistem sesi',...candidates.map(title)],defaultId:0,cancelId:0,noLink:true});
+   if(!r.response||generation!==audioGeneration||!valid(e))return false;
+   let sink,selected=null;
+   if(r.response===1)sink=(await exec('pactl',['get-default-sink'],{timeout:3000,maxBuffer:4096})).stdout.trim();
+   else {
+    selected=candidates[r.response-2];if(!selected)return false;
+    const fresh=(await list('sink-inputs')).find(x=>x.index===selected.index);
+    if(!fresh||fresh.sink!==selected.sink||fresh.properties?.['application.process.id']!==selected.properties?.['application.process.id']||fresh.properties?.['application.name']!==selected.properties?.['application.name'])return false;
+    sink=(await list('sinks')).find(x=>x.index===fresh.sink)?.name;
+   }
+   if(typeof sink!=='string'||! /^[A-Za-z0-9_.:-]{1,200}$/.test(sink)||generation!==audioGeneration||!valid(e))return false;
+   const args=['--device='+sink+'.monitor','--raw','--format=float32le','--rate=48000','--channels=2','--latency-msec=40'];
+   if(selected)args.push('--monitor-stream='+selected.index);
+   const child=spawn('parec',args,{stdio:['ignore','pipe','ignore'],shell:false});audio=child;let rest=Buffer.alloc(0),settled=false,monitorTimer=null;
+   // Never fall back from application-only capture to the full sink.
+   if(selected){let checking=false;monitorTimer=setInterval(async()=>{if(checking||audio!==child)return;checking=true;try{const fresh=(await list('sink-inputs')).find(x=>x.index===selected.index);if(!fresh||fresh.sink!==selected.sink||fresh.properties?.['application.process.id']!==selected.properties?.['application.process.id']||fresh.properties?.['application.name']!==selected.properties?.['application.name']){if(audio===child){stopAudio();send('v6:audio-end',true);}}}catch{if(audio===child){stopAudio();send('v6:audio-end',true);}}finally{checking=false;}},1000);child.once('exit',()=>clearInterval(monitorTimer));child.once('error',()=>clearInterval(monitorTimer));}
    return await new Promise(resolve=>{
     const finish=v=>{if(!settled){settled=true;clearTimeout(timer);resolve(v);}};
     const timer=setTimeout(()=>{finish(false);if(audio===child)stopAudio();},3000);
