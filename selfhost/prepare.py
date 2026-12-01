@@ -19,7 +19,7 @@ def edit(path, pairs):
 edit('server.js',[
  ("const APP_VERSION = '5.0.0-beta.8';","const APP_VERSION = '6.0.0-rc.1';"),
  ("connectSrc: [\"'self'\", livekitConnectSource(config)],","connectSrc: [\"'self'\"],"),
- ("camera=(self), microphone=(self)","camera=(), microphone=(self)"),
+ ("camera=(self), microphone=(self)","camera=(), microphone=(self), speaker-selection=(self)"),
  ("res.json({ ok: true, version: APP_VERSION })","res.json({ ok: true, version: APP_VERSION, selfHostInstance:config.selfHostInstance })"),
  ("    if (!roomService) return res.status(503)","    if(config.selfHostInstance)return res.json({ok:true,version:APP_VERSION,selfHosted:true});\n    if (!roomService) return res.status(503)"),
  ("    mediaActive: !!roomService,","    mediaActive: !!config.selfHostInstance,\n    selfHosted:!!config.selfHostInstance,\n    publicOrigin:config.publicOrigin,"),

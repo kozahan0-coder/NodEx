@@ -167,11 +167,24 @@ jobs:
             test -x ../desktop-dist/KozzyChat-linux-x64/resources/host-runtime/kozzy-ptt
             bash build-deb.sh
             dpkg-deb --info ../desktop-dist/*.deb
+            pkg=$(find ../desktop-dist -maxdepth 1 -name '*.deb' -print -quit)
+            test -n "$pkg"
+            test "$(dpkg-deb -f "$pkg" Version)" = '6.0.0~rc.1'
           else
             test -f ../desktop-dist/KozzyChat-win32-x64/resources/host-runtime/cloudflared.exe
             test -f ../desktop-dist/KozzyChat-win32-x64/resources/host-runtime/kozzy-ptt.exe
             ISCC.exe windows-installer.iss
           fi
+      - name: Verify Linux install and uninstall
+        if: runner.os == 'Linux'
+        working-directory: source/kozzychat-v5.0.0-beta.8/desktop-dist
+        run: |
+          sudo apt-get install -y ./kozzychat-selfhost_*.deb
+          test -x /usr/bin/kozzychat-selfhost
+          test -x /opt/kozzychat-selfhost/resources/host-runtime/kozzy-ptt
+          dpkg-query -W -f='${Version}' kozzychat-selfhost
+          sudo apt-get purge -y kozzychat-selfhost
+          test ! -e /usr/bin/kozzychat-selfhost
       - uses: actions/upload-artifact@v4
         with:
           name: KozzyChat-V6-RC1-SelfHosted-${{ matrix.os }}

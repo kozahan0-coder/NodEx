@@ -13,3 +13,5 @@ Validation expansion: actual separate synthetic system-audio RTP, forced local p
 
 ## 6.0 RC1
 Profiles: gaming 1080p60 target, detail 1080p30 target, economy 720p30; 16 Mbps aggregate configured video cap, source-aware scaling, actual WebRTC numeric telemetry and local-only settings for input/output and RNNoise. Extra public STUN (Google) is used for ICE discovery, not as a media relay. No candidate addresses in UI telemetry. Added 15s video warm-up and 60s post-reconnect soak. Hardware and cross-network guarantees remain unavailable. Wayland portal and application-only audio are not implemented. Previous green build 46702490832.
+
+RC1 package metadata uses standard pre-release ordering: earlier development builds were labeled 6.0.0, so installing RC1 over them may be considered a downgrade; explicitly install the local RC1 package or remove the older self-hosted package first. No user-data purge is required. CI adds Ubuntu package install/purge smoke; Windows installer remains build-only. Device preferences are session-local and output selection depends on the browser's permission support.

@@ -70,7 +70,7 @@ function createSelfHostCall({deviceId,binding,send,check,members,onTrack,onState
  async function updateTracks(){live();for(const p of peers.values()){if(p.slots.length===3)await tracks(p);}emit();}
  async function prepareMic(){
   live();if(local.mic)return;
-  const audio={echoCancellation:true,noiseSuppression:!selfHostSettings.noise,autoGainControl:true};if(selfHostSettings.mic)audio.deviceId={exact:selfHostSettings.mic};
+  const audio={echoCancellation:true,noiseSuppression:true,autoGainControl:true};if(selfHostSettings.mic)audio.deviceId={exact:selfHostSettings.mic};
   const stream=await navigator.mediaDevices.getUserMedia({audio,video:false});
   if(closed){stream.getTracks().forEach(t=>t.stop());throw Error('Görüşme kapandı');}
   const raw=stream.getAudioTracks()[0];if(!raw)throw Error('Mikrofon bulunamadı');raw.enabled=false;

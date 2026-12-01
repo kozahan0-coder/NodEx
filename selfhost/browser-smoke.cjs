@@ -35,6 +35,10 @@ async function run(){
  const alice=await open(origin,'host','#host='+code);
  await until(alice,'!!document.querySelector("#selfhost-invite") && membershipActive() && state.verifiedCryptoEpoch===0','host auto registered and created room');
  await noExternalIce(alice);
+ await js(alice,'selfHostOpenSettings()');
+ await until(alice,'!!els.modal.querySelector("[name=profile]")','RC1 media settings form');
+ await js(alice,'els.modal.querySelector("[name=profile]").value="gaming";els.modalSubmit.click();true');
+ await until(alice,'!els.modal.open && selfHostSettings.profile==="gaming"','RC1 media settings saved');
  const invite=await js(alice,"(async()=>{const s=await rpc('invite.secret');await api(ACTION.INSTANCE_QUICK_INVITE_CREATE,{inviteId:await rpc('id.random',{prefix:'qinv'}),tokenHash:s.tokenHash,groupId:state.selectedGroup.id,roomId:state.selectedRoom.id,role:'member',expiresAt:Date.now()+600000});return s.token})()");
  const bob=await open(origin,'guest','#quick='+invite);await submit(bob,'nickname','Test misafir');
  await until(bob,'membershipActive() && state.verifiedCryptoEpoch===1','guest joined MLS without access code',75000);

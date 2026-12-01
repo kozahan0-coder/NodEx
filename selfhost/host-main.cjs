@@ -31,8 +31,8 @@ async function start(){
  const ses=session.fromPartition('kozzy-host-'+instance);
  const trusted=url=>{try{const u=new URL(url);return u.origin===origin&&u.pathname==='/'&&!u.search;}catch{return false;}};
  const own=(wc,d)=>win&&!win.isDestroyed()&&wc===win.webContents&&d?.isMainFrame===true&&trusted(d.requestingUrl||origin);
- ses.setPermissionCheckHandler((wc,p,o,d)=>!!own(wc,d)&&((p==='media'&&d.mediaType==='audio')||p==='display-capture'));
- ses.setPermissionRequestHandler((wc,p,cb,d)=>cb(!!own(wc,d)&&(p==='display-capture'||p==='media'&&d.mediaTypes?.length===1&&d.mediaTypes[0]==='audio')));
+ ses.setPermissionCheckHandler((wc,p,o,d)=>!!own(wc,d)&&((p==='media'&&d.mediaType==='audio')||p==='display-capture'||p==='speaker-selection'));
+ ses.setPermissionRequestHandler((wc,p,cb,d)=>cb(!!own(wc,d)&&(p==='display-capture'||p==='speaker-selection'||p==='media'&&d.mediaTypes?.length===1&&d.mediaTypes[0]==='audio')));
  ses.setDisplayMediaRequestHandler(async(r,cb)=>{
   try{
    const valid=()=>win&&!win.isDestroyed()&&r.frame===win.webContents.mainFrame&&trusted(r.securityOrigin)&&r.userGesture&&r.videoRequested;

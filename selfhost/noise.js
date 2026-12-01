@@ -16,6 +16,8 @@ async function createSelfHostNoisePipeline(stream){
   source.connect(node);node.connect(destination);
   await ctx.resume();
   const track=destination.stream.getAudioTracks()[0];track.enabled=false;
+  // Avoid double noise suppression when the local RNNoise worklet succeeds.
+  await raw.applyConstraints({noiseSuppression:false}).catch(()=>{});
   return {track,mode:'rnnoise',setEnabled(v){raw.enabled=!!v;track.enabled=!!v;},stop(){raw.stop();clean();}};
  }catch(e){
   clean();console.warn('RNNoise unavailable; using browser noise suppression',String(e?.message||e).slice(0,160));
