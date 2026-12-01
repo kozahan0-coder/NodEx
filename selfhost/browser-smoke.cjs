@@ -9,10 +9,12 @@ const {createApplication,configFromEnv}=require(path.join(root,'server.js'));
 const dir=fs.mkdtempSync(path.join(os.tmpdir(),'kozzy-v6-fixture-')),code=crypto.randomBytes(32).toString('base64url');
 const config={...configFromEnv(),dbFile:path.join(dir,'room.sqlite'),instanceAccessCode:code,mediaTransportPolicy:'standard',relay:null,livekitApiKey:'',livekitApiSecret:'',selfHostInstance:'b'.repeat(32),publicOrigin:'https://fixture.trycloudflare.com',trustProxy:0,maxGroups:1,maxRoomsPerGroup:1,maxGroupMembers:4};
 const service=createApplication({config}),server=service.app.listen(0,'127.0.0.1');
-const wins=[],checks=[];let publicTunnel=null;
+const wins=[],checks=[],fixtureNames=new Map(),traces=new Map();let publicTunnel=null;
 const publicBinary=process.env.KOZZY_PUBLIC_BROWSER||'',meshMode=process.env.KOZZY_MESH4==='1',relayMode=process.env.KOZZY_TEST_RELAY==='1';
 const soakMs=Math.max(60000,Math.min(7200000,Number(process.env.KOZZY_SOAK_MS)||60000));
 const delay=n=>new Promise(r=>setTimeout(r,n)),js=(w,s)=>w.webContents.executeJavaScript(s,true);
+async function membershipSnapshot(w){return await js(w,`(()=>{const r=state.roomStatus?.room,p=state.roomStatus?.pendingCommit;return {selectedRoom:!!state.selectedRoom,selectedGroup:!!state.selectedGroup,active:membershipActive(),verifiedEpoch:state.verifiedCryptoEpoch??null,verifiedRoomMatches:state.verifiedCryptoRoomId===r?.id,roomEpoch:r?.currentEpoch??null,cryptoState:r?.cryptoState??null,pendingCommit:!!p,pendingEpoch:p?.epoch??p?.targetEpoch??null,members:(state.roomStatus?.members||[]).map(m=>({self:m.deviceId===state.identity?.deviceId,state:m.state,revoked:!!m.revoked,role:m.role||null})),modal:els.modal.open?els.modalTitle.textContent:null,connection:document.querySelector('#connection-status')?.textContent,toast:document.querySelector('#toast')?.textContent};})()`).catch(()=>({unavailable:true}));}
+async function meshSnapshot(stage){for(const w of wins){console.log('V6_MESH_DIAGNOSTIC '+JSON.stringify({stage,participant:fixtureNames.get(w),state:await membershipSnapshot(w),requests:(traces.get(w)||[]).slice(-30)}));}}
 async function until(w,expr,label,ms=45000){
  const end=Date.now()+ms;while(Date.now()<end){if(await js(w,expr).catch(()=>false)){checks.push(label);return;}await delay(250);}
  const d=await js(w,'({connection:document.querySelector("#connection-status")?.textContent,toast:document.querySelector("#toast")?.textContent,media:document.querySelector("#media-status")?.textContent})').catch(()=>({}));
@@ -23,7 +25,9 @@ async function open(origin,name,hash){
  ses.setPermissionRequestHandler((_w,p,done,d)=>done(p==='media'&&d.mediaTypes?.every(t=>t==='audio')));
  ses.webRequest.onBeforeRequest({urls:['<all_urls>']},(d,cb)=>cb({cancel:!d.url.startsWith(origin+'/')&&!d.url.startsWith('blob:'+origin+'/')}));
  const w=new BrowserWindow({show:false,webPreferences:{session:ses,sandbox:true,contextIsolation:true,nodeIntegration:false,backgroundThrottling:false}});
- wins.push(w);await w.loadURL(origin+'/'+hash);return w;
+ wins.push(w);fixtureNames.set(w,name);const trace=[];traces.set(w,trace);
+ if(meshMode){ses.webRequest.onCompleted({urls:['<all_urls>']},d=>{try{const u=new URL(d.url);if(u.pathname.startsWith('/api/')){trace.push({method:d.method,path:u.pathname.replace(/[A-Za-z0-9_-]{20,}/g,'[id]'),status:d.statusCode});if(trace.length>80)trace.shift();}}catch{}});}
+ await w.loadURL(origin+'/'+hash);return w;
 }
 async function noExternalIce(w){const options=relayMode?{iceServers:[{urls:'turn:127.0.0.1:34789?transport=udp',username:'fixture',credential:'fixture-local-only'}],iceTransportPolicy:'relay'}:{iceServers:[],iceTransportPolicy:'all'};await js(w,'(()=>{const original=createSelfHostCall;createSelfHostCall=o=>original({...o,...'+JSON.stringify(options)+'});const PC=window.RTCPeerConnection;window.testPeers=[];window.RTCPeerConnection=class extends PC{constructor(...a){super(...a);window.testPeers.push(this);}};return true;})()');}
 async function submit(w,name,value){
@@ -48,11 +52,14 @@ async function run(){
  await until(alice,'membershipActive() && state.verifiedCryptoEpoch===1','host confirmed guest MLS epoch');
  await noExternalIce(bob);
  if(meshMode){
+  await meshSnapshot('epoch-1-verified');
   const participants=[alice,bob];
   for(let i=2;i<4;i++){
    const token=await js(alice,"(async()=>{const s=await rpc('invite.secret');await api(ACTION.INSTANCE_QUICK_INVITE_CREATE,{inviteId:await rpc('id.random',{prefix:'qinv'}),tokenHash:s.tokenHash,groupId:state.selectedGroup.id,roomId:state.selectedRoom.id,role:'member',expiresAt:Date.now()+600000});return s.token})()");
    const w=await open(origin,'guest'+i,'#quick='+token);await submit(w,'nickname','Test '+i);participants.push(w);await noExternalIce(w);
-   for(const participant of participants)await until(participant,'membershipActive() && state.verifiedCryptoEpoch==='+i,'mesh MLS epoch '+i,75000);
+   // Require every client to reach the same authenticated epoch; never bypass verification.
+   try{await Promise.all(participants.map(participant=>until(participant,'membershipActive() && state.verifiedCryptoEpoch==='+i,'mesh MLS epoch '+i+' '+fixtureNames.get(participant),75000)));}catch(err){await meshSnapshot('epoch-'+i+'-failed');throw err;}
+   await meshSnapshot('epoch-'+i+'-verified');
   }
   for(const w of participants){await js(w,'connectSelfHost()');await until(w,'els.modal.open && els.modalTitle.textContent==="Sesli görüşme"','mesh participant consent');await js(w,'els.modalSubmit.click();true');}
   for(const w of participants)await until(w,'selfHostCall?.state().connected===3','four participant mesh connected',90000);

@@ -61,6 +61,7 @@ jobs:
             source/kozzychat-v5.0.0-beta.8/public/vendor/v6-noise/**
           if-no-files-found: error
       - name: Install Electron test dependencies
+        id: electron_ready
         working-directory: source/kozzychat-v5.0.0-beta.8/desktop
         run: |
           sudo apt-get update
@@ -92,13 +93,18 @@ jobs:
           set -euo pipefail
           timeout 375s xvfb-run -a "$GITHUB_WORKSPACE/source/kozzychat-v5.0.0-beta.8/desktop/node_modules/.bin/electron" "$GITHUB_WORKSPACE/selfhost/browser-smoke.cjs" 2>&1 | tee v6-browser.log
       - name: Four-participant MLS mesh and sustained audio
+        id: mesh4
         run: |
           set -euo pipefail
           soak=60000
           limit=420
           if [[ "${{ inputs.extended_soak }}" == true ]]; then soak=7200000; limit=7560; fi
           KOZZY_MESH4=1 KOZZY_SOAK_MS="$soak" timeout "${limit}s" xvfb-run -a "$GITHUB_WORKSPACE/source/kozzychat-v5.0.0-beta.8/desktop/node_modules/.bin/electron" "$GITHUB_WORKSPACE/selfhost/browser-smoke.cjs" 2>&1 | tee v6-mesh4.log
+      - name: MLS source diagnostics for failed disposable mesh test
+        if: ${{ !cancelled() && steps.mesh4.outcome == 'failure' }}
+        run: python selfhost/mesh-source-diagnostics.py
       - name: Local authenticated TURN relay-only transport
+        if: ${{ !cancelled() && steps.electron_ready.outcome == 'success' }}
         run: |
           set -euo pipefail
           sudo apt-get install -y coturn
@@ -108,6 +114,7 @@ jobs:
           sleep 2
           KOZZY_TEST_RELAY=1 timeout 375s xvfb-run -a "$GITHUB_WORKSPACE/source/kozzychat-v5.0.0-beta.8/desktop/node_modules/.bin/electron" "$GITHUB_WORKSPACE/selfhost/browser-smoke.cjs" 2>&1 | tee v6-relay.log
       - name: Public HTTPS guest and MLS chat
+        if: ${{ !cancelled() && steps.electron_ready.outcome == 'success' }}
         run: |
           set -euo pipefail
           curl --fail --location --retry 2 --output "$RUNNER_TEMP/cloudflared" https://github.com/cloudflare/cloudflared/releases/download/2026.11.2/cloudflared-linux-amd64
