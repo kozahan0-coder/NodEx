@@ -3,6 +3,14 @@ let selfHostCall=null,selfHostOpening=false,selfHostGlobalPtt=false;
 function stopGlobalPtt(){selfHostGlobalPtt=false;selfHostCall?.release();void window.kozzyNative?.pttStop().catch(()=>{});}
 window.kozzyNative?.onPtt(down=>{if(!selfHostGlobalPtt||!selfHostCall)return;if(down===null){selfHostGlobalPtt=false;selfHostCall.release();selfHostControls(selfHostCall.state());}else if(down)selfHostCall.press();else selfHostCall.release();});
 async function toggleSelfHostPtt(call){await call.togglePtt();if(!call.state().ptt){stopGlobalPtt();selfHostControls(call.state());return;}if(window.kozzyNative){selfHostGlobalPtt=await window.kozzyNative.pttStart().catch(()=>false);if(selfHostCall!==call||!call.state().ptt){stopGlobalPtt();return;}selfHostControls(call.state());if(!selfHostGlobalPtt)toast('Global bas-konuş bu oturumda desteklenmiyor; pencere içinde V kullan.','error');}}
+async function selfHostExternalEpoch(commit,info,roomId,currentEpoch){
+ const groupId=new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode('kozzychat-v4-room:'+roomId))).subarray(0,16);
+ const envelope=b64urlToBytes(commit);
+ if(info==null)return KozzyExternalEpoch.readEpoch(envelope,'commit',groupId);
+ // OpenMLS already validated GroupInfo when creating this external commit; framing
+ // only corrects the transport metadata, never the signed/encrypted MLS payload.
+ return KozzyExternalEpoch.externalCommitEpoch(envelope,b64urlToBytes(info),groupId,currentEpoch);
+}
 function selfBinding(){
  const r=state.roomStatus?.room;
  if(!r||r.id!==state.selectedRoom?.id||r.cryptoState!=='ACTIVE'||state.roomStatus.pendingCommit||!membershipActive()||state.verifiedCryptoEpoch!==r.currentEpoch||state.verifiedCryptoRoomId!==r.id)throw Error('Önce güvenli oda üyeliği gerekli.');

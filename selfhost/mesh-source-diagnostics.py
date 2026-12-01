@@ -5,7 +5,7 @@ root=Path('source/kozzychat-v5.0.0-beta.8')
 for filename,terms in {
  'public/app.js': ['handleLaunchPayload','refreshRoomStatus','verifyRoomCryptoState','membershipActive','pendingCommit','QUICK_INVITE','mls.process','mls.merge','mls.welcome','mls.add'],
  'server.js': ['INSTANCE_QUICK_INVITE','pendingCommit','GROUP_MEMBER','ROOM_MEMBER','commitId','currentEpoch'],
- 'public/crypto-worker.js':['mls.process','mls.merge','mls.add','mls.welcome','mls.join'],
+ 'public/crypto-worker.js':['mls.process','mls.merge','mls.add','mls.welcome','mls.join','mlsJoinExternal','mlsMergePending','outboxPut','joinExternal'],
 }.items():
  lines=(root/filename).read_text(encoding='utf-8').splitlines()
  matches=[i for i,l in enumerate(lines) if any(t.lower() in l.lower() for t in terms)]

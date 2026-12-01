@@ -41,10 +41,12 @@ edit('public/app.js',[
  ("(state.room || mediaConnecting)) await disconnectMedia(false);","(state.room || selfHostCall || mediaConnecting)) await disconnectMedia(false);"),
  ("try { appendChat(JSON.parse(decoder.decode(b64urlToBytes(processed.plaintext))), false, event.senderDeviceId); }","try { const data=JSON.parse(decoder.decode(b64urlToBytes(processed.plaintext))); if(data.type==='p2p-v6'){await selfHostCall?.receive(data,event.senderDeviceId);}else appendChat(data, false, event.senderDeviceId); }"),
  ("function updateControls(){","function updateControls(){\n  if(selfHostCall){selfHostControls(selfHostCall.state());return;}"),
+ ("  const payloadHash = await hashPayload(join.commitBytes);\n  await api(ACTION.ROOM_EVENT_APPEND, { eventId, roomId, kind:'mls.commit', epoch:Number(join.epoch),", "  const baseEpoch = await selfHostExternalEpoch(join.commitBytes,info.groupInfo,roomId,Number(state.roomStatus.room.currentEpoch));\n  const payloadHash = await hashPayload(join.commitBytes);\n  await api(ACTION.ROOM_EVENT_APPEND, { eventId, roomId, kind:'mls.commit', epoch:baseEpoch,"),
+ ("      if (entry.type !== 'commit') continue;", "      if (entry.type !== 'commit') continue;\n      if(entry.purpose==='external_join'){const base=await selfHostExternalEpoch(entry.payload,null,entry.roomId);entry.epoch=base;entry.toEpoch=base+1;}"),
  (oldlink,newlink),
 ])
 app=root/'public/app.js'
-s=app.read_text(encoding='utf8')+'\n'+Path('selfhost/linux-audio.js').read_text(encoding='utf8')+'\n'+Path('selfhost/noise.js').read_text(encoding='utf8')+'\n'+Path('selfhost/quality.js').read_text(encoding='utf8')+'\n'+Path('selfhost/p2p.js').read_text(encoding='utf8')+'\n'+Path('selfhost/overlay.js').read_text(encoding='utf8')
+s=app.read_text(encoding='utf8')+'\n'+Path('selfhost/linux-audio.js').read_text(encoding='utf8')+'\n'+Path('selfhost/noise.js').read_text(encoding='utf8')+'\n'+Path('selfhost/quality.js').read_text(encoding='utf8')+'\n'+Path('selfhost/p2p.js').read_text(encoding='utf8')+'\n'+Path('selfhost/external-epoch.js').read_text(encoding='utf8')+'\n'+Path('selfhost/overlay.js').read_text(encoding='utf8')
 app.write_text(s,encoding='utf8')
 desktop=root/'desktop'
 shutil.copyfile('selfhost/system-audio-worklet.js',root/'public/vendor/v6-system-audio.js')
