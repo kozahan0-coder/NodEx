@@ -50,26 +50,5 @@ desktop=root/'desktop'
 shutil.copyfile('selfhost/system-audio-worklet.js',root/'public/vendor/v6-system-audio.js')
 for f in ('host-main.cjs','tunnel.cjs','native-preload.cjs','native-media.cjs'):shutil.copyfile(Path('selfhost')/f,desktop/f)
 pkg=desktop/'package.json';data=json.loads(pkg.read_text());data.update(name='kozzychat-selfhost',productName='KozzyChat Self-Hosted',version='6.0.0-rc.1',main='host-main.cjs');pkg.write_text(json.dumps(data,indent=2))
-p=desktop/'build-deb.sh';s=p.read_text().replace('kozzychat_5.0.0~beta.8','kozzychat-selfhost_6.0.0~rc.1').replace('/opt/kozzychat','/opt/kozzychat-selfhost').replace('/usr/bin/kozzychat','/usr/bin/kozzychat-selfhost').replace('/usr/share/doc/kozzychat','/usr/share/doc/kozzychat-selfhost').replace('/kozzychat.desktop','/kozzychat-selfhost.desktop').replace('Package: kozzychat','Package: kozzychat-selfhost').replace('Version: 5.0.0~beta.8','Version: 6.0.0~rc.1').replace('Name=KozzyChat\n','Name=KozzyChat Self-Hosted\n').replace('Icon=kozzychat','Icon=kozzychat-selfhost').replace('/kozzychat.svg','/kozzychat-selfhost.svg')
-s=s.replace('Priority: optional\n','Priority: optional\nDepends: libgtk-3-0t64 | libgtk-3-0, libnss3, libasound2t64 | libasound2, libgbm1, libx11-xcb1, libxkbcommon0, libdrm2, apparmor, pulseaudio-utils, libx11-6\n')
-anchor='mkdir -p -- "$(dirname -- "$out")"'
-assert s.count(anchor)==1
-s=s.replace(anchor,'''mkdir -p "$stage/etc/apparmor.d"
-cat > "$stage/etc/apparmor.d/kozzychat-selfhost" <<'PROFILE'
-abi <abi/4.0>,
-include <tunables/global>
-/opt/kozzychat-selfhost/KozzyChat flags=(unconfined) {
-  userns,
-  include if exists <local/kozzychat-selfhost>
-}
-PROFILE
-cat > "$stage/DEBIAN/postinst" <<'POST'
-#!/bin/sh
-set -e
-if [ "$1" = configure ] && [ -r /sys/module/apparmor/parameters/enabled ] && [ "$(cat /sys/module/apparmor/parameters/enabled)" = Y ]; then
-  apparmor_parser -r /etc/apparmor.d/kozzychat-selfhost
-fi
-POST
-chmod 755 "$stage/DEBIAN/postinst"
-'''+anchor);p.write_text(s)
+shutil.copyfile('selfhost/build-deb.sh',desktop/'build-deb.sh')
 p=desktop/'windows-installer.iss';s=p.read_text().replace('AppId=KozzyChat.Desktop','AppId=KozzyChat.SelfHosted').replace('AppName=KozzyChat\n','AppName=KozzyChat Self-Hosted\n').replace('AppVersion=5.0.0-beta.8','AppVersion=6.0.0-rc.1').replace('Programs\\KozzyChat','Programs\\KozzyChat-SelfHosted').replace('DefaultGroupName=KozzyChat','DefaultGroupName=KozzyChat Self-Hosted').replace('kozzychat-5.0.0-beta.8-win-x64-setup','kozzychat-selfhost-6.0.0-rc.1-win-x64-setup');p.write_text(s)

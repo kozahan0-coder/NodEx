@@ -179,12 +179,17 @@ jobs:
         if: runner.os == 'Linux'
         working-directory: source/kozzychat-v5.0.0-beta.8/desktop-dist
         run: |
-          sudo apt-get install -y ./kozzychat-selfhost_*.deb
+          sudo apt-get install -y xvfb xauth ./kozzychat-selfhost_*.deb
+          dpkg-query -L kozzychat-selfhost | grep -E '(/usr/bin/|/host-runtime/kozzy-ptt$|/chrome-sandbox$)'
           test -x /usr/bin/kozzychat-selfhost
           test -x /opt/kozzychat-selfhost/resources/host-runtime/kozzy-ptt
-          dpkg-query -W -f='${Version}' kozzychat-selfhost
+          test "$(dpkg-query -W -f='${Version}' kozzychat-selfhost)" = '6.0.0~rc.1'
+          timeout 45s xvfb-run -a /usr/bin/kozzychat-selfhost --verify-install | tee "$RUNNER_TEMP/kozzy-install.log"
+          grep -q KOZZY_INSTALL_OK "$RUNNER_TEMP/kozzy-install.log"
           sudo apt-get purge -y kozzychat-selfhost
           test ! -e /usr/bin/kozzychat-selfhost
+          test ! -e /opt/kozzychat-selfhost/KozzyChat
+          test ! -e /usr/share/applications/kozzychat-selfhost.desktop
       - uses: actions/upload-artifact@v4
         with:
           name: KozzyChat-V6-RC1-SelfHosted-${{ matrix.os }}
