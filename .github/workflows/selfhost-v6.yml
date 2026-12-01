@@ -49,6 +49,11 @@ jobs:
           npm install --package-lock-only --ignore-scripts --no-audit --no-fund
           npm ci --no-audit --no-fund
           npm audit --audit-level=high
+          # Electron may download its runtime lazily; preload without launching Chromium.
+          ELECTRON_RUN_AS_NODE=1 ./node_modules/.bin/electron --version
+          test -f node_modules/electron/dist/chrome-sandbox
+          sudo chown root:root node_modules/electron/dist/chrome-sandbox
+          sudo chmod 4755 node_modules/electron/dist/chrome-sandbox
       - name: Two actual browser renderers, MLS chat and direct WebRTC synthetic audio
         run: |
           set -euo pipefail
