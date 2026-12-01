@@ -22,7 +22,7 @@ async function selfHostName(){
  return new Promise((resolve,reject)=>openModal({title:'KozzyChat görüşmesine katıl',html:'<div class="stack"><label>Takma adın<input name="nickname" maxlength="48" required autofocus></label><p>Hesap açman veya program kurman gerekmiyor.</p></div>',submit:'Devam et',onSubmit:async f=>{const n=String(f.get('nickname')).trim();if(!n)throw Error('Takma ad gerekli');resolve(n);},onCancel:()=>reject(Error('Katılım iptal edildi'))}));
 }
 async function bootstrapSelfHost(){
- if(!state.capabilities.selfHosted||!state.identity.isInstanceAdmin)return;
+ if(!state.capabilities.selfHosted)return;selfHostSettingsUi();if(!state.identity.isInstanceAdmin)return;
  if(!state.groups.length){
   const groupId=await rpc('id.random',{prefix:'grp'});await rpc('label.set',{id:groupId,name:'Arkadaşlar'});
   await api(ACTION.GROUP_CREATE,{groupId});await refreshGroups();await selectGroup(groupId);
@@ -58,13 +58,16 @@ async function connectSelfHost(){
      const tile=document.createElement('div');tile.className='media-tile';
      const label=document.createElement('strong');label.textContent=shortId(id)+' · '+kind;
      const el=document.createElement(kind==='screen'?'video':'audio');el.autoplay=true;el.playsInline=true;el.controls=true;el.srcObject=new MediaStream([track]);tile.append(label,el);tiles.set(key,tile);els.mediaGrid.append(tile);updateMediaEmpty();
-     el.play().catch(()=>els.audioUnlock.classList.remove('hidden'));
-    },onState:selfHostControls,onClose(reason){stopGlobalPtt();if(selfHostCall===call)selfHostCall=null;for(const t of tiles.values())t.remove();tiles.clear();updateMediaEmpty();els.joinRoom.classList.remove('hidden');els.leaveMedia.classList.add('hidden');els.mediaStatus.textContent=reason;for(const b of [els.mic,els.ptt,els.screen,els.camera])b.disabled=true;}
+     selfHostApplySpeaker(el).catch(()=>{});el.play().catch(()=>els.audioUnlock.classList.remove('hidden'));
+    },onState:selfHostControls,onClose(reason){clearInterval(selfHostStatsTimer);const t=document.querySelector('#v6-quality-status');if(t)t.textContent='Görüşme sona erdi.';stopGlobalPtt();if(selfHostCall===call)selfHostCall=null;for(const t of tiles.values())t.remove();tiles.clear();updateMediaEmpty();els.joinRoom.classList.remove('hidden');els.leaveMedia.classList.add('hidden');els.mediaStatus.textContent=reason;for(const b of [els.mic,els.ptt,els.screen,els.camera])b.disabled=true;}
    });
-   selfHostCall=call;try{await call.start();}catch(e){call.close();throw e;}
+   selfHostCall=call;try{await call.start();startSelfHostStats();}catch(e){call.close();throw e;}
   }});
  }finally{selfHostOpening=false;}
 }
+let selfHostStatsTimer=null,selfHostStatsBusy=false;
+function startSelfHostStats(){clearInterval(selfHostStatsTimer);selfHostStatsTimer=setInterval(async()=>{const call=selfHostCall;if(!call||selfHostStatsBusy)return;selfHostStatsBusy=true;try{const r=selfHostReport(await call.stats());if(selfHostCall!==call)return;const t=document.querySelector('#v6-quality-status');if(t)t.textContent=r.length?r.map((v,i)=>'Eş '+(i+1)+': '+v.route+' · '+(v.rttMs??'—')+' ms'+(v.outWidth?' · Gönderim '+v.outWidth+'×'+v.outHeight+' '+v.outFps+' FPS ('+v.limit+')':'')+(v.inWidth?' · Alım '+v.inWidth+'×'+v.inHeight+' '+v.inFps+' FPS':'')).join(' | '):'Medya bağlantısı bekleniyor. CGNAT/NAT nedeniyle doğrudan bağlantı kurulamayabilir.';}catch{}finally{selfHostStatsBusy=false;}},3000);}
+function selfHostSettingsUi(){if(document.querySelector('#v6-media-settings'))return;const b=createButton('Ses / görüntü ayarları',()=>selfHostOpenSettings().catch(e=>toast(e.message,'error')));b.id='v6-media-settings';els.mediaStatus.after(b);const t=document.createElement('p');t.id='v6-quality-status';t.textContent='Görüşme başlamadı.';b.after(t);}
 function bindSelfHost(){
  const route=(el,fn)=>el.addEventListener('click',e=>{if(!state.capabilities?.selfHosted)return;e.stopImmediatePropagation();if(selfHostCall)Promise.resolve(fn(selfHostCall)).catch(err=>toast(err.message,'error'));},true);
  route(els.mic,c=>c.toggleMic());route(els.ptt,toggleSelfHostPtt);route(els.screen,c=>c.screen());route(els.leaveMedia,c=>c.close());route(els.camera,()=>{});route(els.renewMedia,()=>{});route(els.audioUnlock,()=>{for(const e of els.mediaGrid.querySelectorAll('audio,video'))e.play().catch(()=>{});els.audioUnlock.classList.add('hidden');});

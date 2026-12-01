@@ -1,4 +1,4 @@
-name: KozzyChat V6 self-hosted
+name: KozzyChat V6 RC1 self-hosted
 on:
   push:
     branches: [v6-self-hosted]
@@ -80,7 +80,7 @@ jobs:
       - name: Two actual browser renderers, MLS chat and direct WebRTC synthetic audio
         run: |
           set -euo pipefail
-          timeout 255s xvfb-run -a "$GITHUB_WORKSPACE/source/kozzychat-v5.0.0-beta.8/desktop/node_modules/.bin/electron" "$GITHUB_WORKSPACE/selfhost/browser-smoke.cjs" 2>&1 | tee v6-browser.log
+          timeout 375s xvfb-run -a "$GITHUB_WORKSPACE/source/kozzychat-v5.0.0-beta.8/desktop/node_modules/.bin/electron" "$GITHUB_WORKSPACE/selfhost/browser-smoke.cjs" 2>&1 | tee v6-browser.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -174,7 +174,7 @@ jobs:
           fi
       - uses: actions/upload-artifact@v4
         with:
-          name: KozzyChat-V6-SelfHosted-${{ matrix.os }}
+          name: KozzyChat-V6-RC1-SelfHosted-${{ matrix.os }}
           path: |
             source/kozzychat-v5.0.0-beta.8/desktop-dist/*.deb
             source/kozzychat-v5.0.0-beta.8/desktop-dist/*-setup.exe

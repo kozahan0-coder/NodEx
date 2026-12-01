@@ -1,0 +1,51 @@
+// Local-only settings and numeric telemetry; never display or export candidate IPs.
+const selfHostProfiles=Object.freeze({
+ economy:{width:1280,height:720,fps:30,bitrate:2500000,hint:'motion',preference:'balanced'},
+ gaming:{width:1920,height:1080,fps:60,bitrate:8500000,hint:'motion',preference:'maintain-framerate'},
+ detail:{width:1920,height:1080,fps:30,bitrate:6000000,hint:'detail',preference:'maintain-resolution'}
+});
+const selfHostSettings={profile:'gaming',mic:'',speaker:'',noise:true};
+function selfHostVideoProfile(){return selfHostProfiles[selfHostSettings.profile]||selfHostProfiles.gaming;}
+async function selfHostTuneVideo(sender,peerCount){
+ if(!sender.track)return;
+ const q=selfHostVideoProfile(),v=sender.getParameters();
+ if(!v.encodings?.length)return;
+ const source=sender.track.getSettings();
+ v.encodings[0].scaleResolutionDownBy=Math.max(1,(source.width||q.width)/q.width,(source.height||q.height)/q.height);
+ v.encodings[0].maxBitrate=Math.min(q.bitrate,Math.floor(16000000/Math.max(1,peerCount)));
+ v.encodings[0].maxFramerate=q.fps;
+ v.degradationPreference=q.preference;
+ try{await sender.setParameters(v);}catch{const fallback=sender.getParameters();if(fallback.encodings?.length){fallback.encodings[0].maxBitrate=v.encodings[0].maxBitrate;fallback.encodings[0].maxFramerate=q.fps;await sender.setParameters(fallback).catch(()=>{});}}
+}
+function selfHostReport(reports){
+ const result=[];
+ for(const s of reports){
+  const pair=[...s.values()].find(r=>r.type==='transport'&&r.selectedCandidatePairId);
+  const selected=pair?s.get(pair.selectedCandidatePairId):null;
+  const outbound=[...s.values()].find(r=>r.type==='outbound-rtp'&&r.kind==='video');
+  const inbound=[...s.values()].find(r=>r.type==='inbound-rtp'&&r.kind==='video');
+  const local=selected?s.get(selected.localCandidateId):null,remote=selected?s.get(selected.remoteCandidateId):null;
+  result.push({rttMs:Number.isFinite(selected?.currentRoundTripTime)?Math.round(selected.currentRoundTripTime*1000):null,route:local?.candidateType&&remote?.candidateType?local.candidateType+'/'+remote.candidateType:'pending',outWidth:outbound?.frameWidth||0,outHeight:outbound?.frameHeight||0,outFps:Math.round(outbound?.framesPerSecond||0),inWidth:inbound?.frameWidth||0,inHeight:inbound?.frameHeight||0,inFps:Math.round(inbound?.framesPerSecond||0),limit:outbound?.qualityLimitationReason||'none',encoder:outbound?.encoderImplementation||'unknown'});
+ }
+ return result;
+}
+async function selfHostApplySpeaker(el){if(typeof el.setSinkId==='function')await el.setSinkId(selfHostSettings.speaker);}
+async function selfHostOpenSettings(){
+ const devices=await navigator.mediaDevices.enumerateDevices();
+ const html='<div class="stack"><label>Görüntü profili<select name="profile"><option value="gaming">Oyun · 1080p60 hedefi</option><option value="detail">Metin · 1080p30 hedefi</option><option value="economy">Ekonomik · 720p30</option></select></label><label>Mikrofon<select name="mic"></select></label><label>Ses çıkışı<select name="speaker"></select></label><label><input type="checkbox" name="noise"> RNNoise</label><p>Ses aygıtı ve filtre değişikliği sonraki mikrofon açılışında uygulanır. Paylaşım profilini değiştirmek için paylaşımı yeniden başlat.</p></div>';
+ openModal({title:'Ses ve görüntü ayarları',html,submit:'Kaydet',onSubmit:async form=>{
+  const p=String(form.get('profile'));if(!(p in selfHostProfiles))throw Error('Geçersiz profil');
+  selfHostSettings.profile=p;selfHostSettings.mic=String(form.get('mic')||'');selfHostSettings.speaker=String(form.get('speaker')||'');selfHostSettings.noise=form.get('noise')==='on';
+  let failures=0;for(const el of els.mediaGrid.querySelectorAll('audio,video'))try{await selfHostApplySpeaker(el);}catch{failures++;}
+  if(failures)toast('Seçilen ses çıkışı kullanılamadı; tarayıcı izinlerini kontrol et.','error');
+ }});
+ const root=els.modal;
+ root.querySelector('[name=profile]').value=selfHostSettings.profile;
+ root.querySelector('[name=noise]').checked=selfHostSettings.noise;
+ for(const [name,kind] of [['mic','audioinput'],['speaker','audiooutput']]){
+  const select=root.querySelector('[name='+name+']');select.add(new Option('Sistem varsayılanı',''));let n=0;
+  for(const d of devices.filter(d=>d.kind===kind&&d.deviceId&&d.deviceId!=='default'))select.add(new Option(d.label||('Aygıt '+(++n)),d.deviceId));
+  select.value=selfHostSettings[name];if(select.selectedIndex<0)select.selectedIndex=0;
+  if(name==='speaker'&&typeof HTMLMediaElement.prototype.setSinkId!=='function')select.disabled=true;
+ }
+}

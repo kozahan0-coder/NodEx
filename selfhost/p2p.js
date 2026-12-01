@@ -1,6 +1,6 @@
 // Direct WebRTC mesh, with SDP and presence carried in existing MLS ciphertext.
 // No paid relay. Peers see IP addresses; a restrictive NAT may prevent media.
-function createSelfHostCall({deviceId,binding,send,check,members,onTrack,onState,onClose,iceServers=[{urls:'stun:stun.cloudflare.com:3478'}]}){
+function createSelfHostCall({deviceId,binding,send,check,members,onTrack,onState,onClose,iceServers=[{urls:'stun:stun.cloudflare.com:3478'},{urls:'stun:stun.l.google.com:19302'}]}){
  const sessionId=crypto.randomUUID(),peers=new Map(),local={mic:null,screen:null,system:null},kinds=['mic','screen','system'];
  let closed=false,timer,queue=Promise.resolve(),micOn=false,ptt=false,busy=false,micPipeline=null,systemPipeline=null,signalFailures=0;
  const failed=()=>{if(++signalFailures>=12)close('Sinyalleşme uzun süre kesildi; yeniden katıl.');else onState({...state(),error:'Bağlantı kesildi, yeniden deneniyor…'});};
@@ -33,9 +33,7 @@ function createSelfHostCall({deviceId,binding,send,check,members,onTrack,onState
   for(let i=0;i<kinds.length;i++){
    const t=p.slots[i];if(!t)throw Error('Medya kanalı eksik');
    await t.sender.replaceTrack(local[kinds[i]]);
-   if(kinds[i]==='screen'){
-    const v=t.sender.getParameters();if(v.encodings?.length){v.encodings[0].maxBitrate=Math.min(6000000,Math.floor(12000000/Math.max(1,binding.active.length-1)));v.encodings[0].maxFramerate=60;v.degradationPreference='balanced';await t.sender.setParameters(v).catch(()=>{});}
-   }
+   if(kinds[i]==='screen')await selfHostTuneVideo(t.sender,binding.active.length-1);
   }
  }
  async function offer(id,p){
@@ -67,30 +65,32 @@ function createSelfHostCall({deviceId,binding,send,check,members,onTrack,onState
   }
  }
  async function start(){
-  live();await publish('hello');timer=setInterval(()=>{try{live();for(const [id,p] of peers)if(!members().includes(id)||Date.now()-p.last>20000||p.pc.connectionState!=='connected'&&Date.now()-p.created>25000||p.disconnectedAt&&Date.now()-p.disconnectedAt>8000)remove(id,p);void publish('hello').then(()=>{signalFailures=0;}).catch(failed);}catch{close('MLS üyeliği değişti; yeniden katıl');}},5000);emit();
+  live();await publish('hello');if(closed)return;timer=setInterval(()=>{try{live();for(const [id,p] of peers)if(!members().includes(id)||Date.now()-p.last>20000||p.pc.connectionState!=='connected'&&Date.now()-p.created>25000||p.disconnectedAt&&Date.now()-p.disconnectedAt>8000)remove(id,p);void publish('hello').then(()=>{signalFailures=0;}).catch(failed);}catch{close('MLS üyeliği değişti; yeniden katıl');}},5000);emit();
  }
  async function updateTracks(){live();for(const p of peers.values()){if(p.slots.length===3)await tracks(p);}emit();}
  async function prepareMic(){
   live();if(local.mic)return;
-  const stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true},video:false});
+  const audio={echoCancellation:true,noiseSuppression:!selfHostSettings.noise,autoGainControl:true};if(selfHostSettings.mic)audio.deviceId={exact:selfHostSettings.mic};
+  const stream=await navigator.mediaDevices.getUserMedia({audio,video:false});
   if(closed){stream.getTracks().forEach(t=>t.stop());throw Error('Görüşme kapandı');}
   const raw=stream.getAudioTracks()[0];if(!raw)throw Error('Mikrofon bulunamadı');raw.enabled=false;
-  micPipeline=await createSelfHostNoisePipeline(stream);
+  micPipeline=selfHostSettings.noise?await createSelfHostNoisePipeline(stream):{track:raw,mode:'browser',setEnabled:v=>{raw.enabled=!!v;},stop:()=>raw.stop()};
   if(closed){micPipeline.stop();micPipeline=null;return;}
   local.mic=micPipeline.track;local.mic.enabled=false;raw.onended=()=>{micPipeline?.stop();micPipeline=null;local.mic=null;micOn=false;emit();};await updateTracks();
  }
  function mic(value){if(closed||!local.mic)return;micOn=!!value;micPipeline?.setEnabled(micOn);local.mic.enabled=micOn;emit();}
  async function once(fn){if(busy||closed)return;busy=true;try{await fn();}finally{busy=false;}}
- function toggleMic(){return once(async()=>{if(ptt)return;await prepareMic();mic(!micOn);});}
- function togglePtt(){return once(async()=>{if(!ptt)await prepareMic();ptt=!ptt;mic(false);emit();});}
+ function toggleMic(){return once(async()=>{if(ptt)return;if(micOn){mic(false);micPipeline?.stop();micPipeline=null;local.mic=null;await updateTracks();return;}await prepareMic();mic(true);});}
+ function togglePtt(){return once(async()=>{if(!ptt)await prepareMic();ptt=!ptt;mic(false);if(!ptt){micPipeline?.stop();micPipeline=null;local.mic=null;await updateTracks();}emit();});}
  function screen(){return once(async()=>{
   live();
   if(local.screen){local.screen.onended=null;local.screen.stop();systemPipeline?.stop();systemPipeline=null;local.system?.stop();local.screen=local.system=null;return updateTracks();}
-  const stream=await navigator.mediaDevices.getDisplayMedia({video:{width:{ideal:1920},height:{ideal:1080},frameRate:{ideal:60,max:60}},audio:true});
+  const q=selfHostVideoProfile();
+  const stream=await navigator.mediaDevices.getDisplayMedia({video:{width:{ideal:q.width},height:{ideal:q.height},frameRate:{ideal:q.fps,max:q.fps}},audio:true});
   if(closed){stream.getTracks().forEach(t=>t.stop());return;}
   local.screen=stream.getVideoTracks()[0];local.system=stream.getAudioTracks()[0]||null;
   if(!local.screen){stream.getTracks().forEach(t=>t.stop());throw Error('Ekran seçilmedi');}
-  local.screen.contentHint='motion';
+  local.screen.contentHint=q.hint;
   if(!local.system&&window.kozzyNative?.platform==='linux'){
    systemPipeline=await createSelfHostLinuxAudio(()=>{local.system=null;systemPipeline=null;if(!closed)void updateTracks().catch(()=>close());});
    if(closed||!local.screen||local.screen.readyState==='ended'){systemPipeline?.stop();systemPipeline=null;stream.getTracks().forEach(t=>t.stop());local.screen=local.system=null;return;}

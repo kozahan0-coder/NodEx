@@ -71,17 +71,21 @@ async function run(){
  await until(alice,'selfHostCall?.state().screen && selfHostCall.state().systemAudio','synthetic screen and system audio started');
  await until(bob,"selfHostCall.stats().then(a=>a.some(s=>Array.from(s.values()).some(r=>r.type==='inbound-rtp'&&r.kind==='video'&&r.framesDecoded>5)))",'actual video RTP decoded',30000);
  await until(bob,"Promise.all(window.testPeers.filter(p=>p.connectionState==='connected').map(p=>p.getTransceivers()[2].receiver.getStats())).then(a=>a.some(s=>Array.from(s.values()).some(r=>r.type==='inbound-rtp'&&r.bytesReceived>1000)))",'separate system audio RTP received',25000);
+ await delay(15000);
  const video=await js(bob,"selfHostCall.stats().then(a=>a.flatMap(s=>Array.from(s.values()).filter(r=>r.type==='inbound-rtp'&&r.kind==='video').map(r=>({width:r.frameWidth,height:r.frameHeight,fps:r.framesPerSecond,frames:r.framesDecoded,bytes:r.bytesReceived}))))");console.log('V6_SYNTHETIC_VIDEO '+JSON.stringify(video));
+ const sanitized=await js(alice,'selfHostCall.stats().then(selfHostReport)');assert.ok(sanitized.length);assert.ok(sanitized.every(x=>!('address' in x)&&!('ip' in x)));console.log('V6_QUALITY_SUMMARY '+JSON.stringify(sanitized));
  await js(alice,'selfHostCall.screen()');
  await until(alice,'!selfHostCall.state().screen && !selfHostCall.state().systemAudio','screen and system audio stopped');
  const initiator=(await js(alice,'state.identity.deviceId')).localeCompare(await js(bob,'state.identity.deviceId'))<0?alice:bob;
  await js(initiator,"(()=>{const p=window.testPeers.find(p=>p.connectionState==='connected');if(!p)throw Error('no connection');p.close();p.onconnectionstatechange?.();return true;})()");
  await until(initiator,"window.testPeers.length>=2 && selfHostCall?.state().connected===1",'mesh reconnects after lost peer',60000);
  for(const w of [alice,bob])await until(w,'selfHostCall?.state().connected===1','both peers recovered',30000);
+ await delay(60000);
+ for(const w of [alice,bob])await until(w,'selfHostCall?.state().connected===1','60 second recovered call remains connected');
  await js(alice,'stopSelfHost();true');
  await until(bob,'selfHostCall?.state().connected===0','peer withdrawal stops call',30000);
  console.log('V6_BROWSER_RESULT '+JSON.stringify({pass:true,checks,scope:'local two Electron renderers, synthetic microphone and screen/audio, local reconnect, no real tunnel or cross-network media'}));
 }
 function end(code){for(const w of wins)if(!w.isDestroyed())w.destroy();server.closeAllConnections();server.close(()=>{try{service.close();fs.rmSync(dir,{recursive:true,force:true});}catch{}app.exit(code);});setTimeout(()=>app.exit(code),3000).unref();}
-const watchdog=setTimeout(()=>{console.error('V6 browser timeout',JSON.stringify(checks));end(1);},240000);
+const watchdog=setTimeout(()=>{console.error('V6 browser timeout',JSON.stringify(checks));end(1);},360000);
 app.whenReady().then(run).then(()=>{clearTimeout(watchdog);end(0);}).catch(e=>{clearTimeout(watchdog);console.error('V6 browser integration failed:',String(e.message).replace(/#(?:host|quick)=[A-Za-z0-9_-]+/g,'#[redacted]'),JSON.stringify(checks));end(1);});
