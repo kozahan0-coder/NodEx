@@ -33,7 +33,7 @@ async function start(){
  service=createApplication({config});server=service.app.listen(0,'127.0.0.1');
  await new Promise((resolve,reject)=>{server.once('listening',resolve);server.once('error',reject);});
  const port=server.address().port,origin='http://127.0.0.1:'+port;ciMark('SERVER');
- tunnel=await startTunnelWithRetry({binary,port,instance,onExit:()=>{if(!closing){dialog.showErrorBox('NodEx','Davet tüneli kapandı. Yeni bir sunucu oluşturmak için uygulamayı yeniden aç.');app.quit();}}});
+ tunnel=await startTunnelWithRetry({binary,port,instance,onDiagnostic:d=>{if(ciAcceptance)console.log('NODEX_CI_TUNNEL '+JSON.stringify(d));},onExit:()=>{if(!closing){dialog.showErrorBox('NodEx','Davet tüneli kapandı. Yeni bir sunucu oluşturmak için uygulamayı yeniden aç.');app.quit();}}});
  if(closing){tunnel.stop();return;}
  config.publicOrigin=tunnel.origin;ciMark('TUNNEL');
  const ses=session.fromPartition('kozzy-host-'+instance);

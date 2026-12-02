@@ -12,14 +12,14 @@ const {createApplication,configFromEnv}=require(path.join(root,'server.js'));
 const dir=fs.mkdtempSync(path.join(os.tmpdir(),'kozzy-v6-fixture-')),code=crypto.randomBytes(32).toString('base64url');
 const config={...configFromEnv(),dbFile:path.join(dir,'room.sqlite'),instanceAccessCode:code,mediaTransportPolicy:'standard',relay:null,livekitApiKey:'',livekitApiSecret:'',selfHostInstance:'b'.repeat(32),publicOrigin:'https://fixture.trycloudflare.com',trustProxy:0,maxGroups:1,maxRoomsPerGroup:1,maxGroupMembers:4};
 const service=createApplication({config}),server=service.app.listen(0,'127.0.0.1');
-const wins=[],checks=[],fixtureNames=new Map(),traces=new Map();let publicTunnel=null;
+const wins=[],checks=[],fixtureNames=new Map(),traces=new Map();let publicTunnel=null,publicStage='before-tunnel',publicExited=false;
 const publicBinary=process.env.KOZZY_PUBLIC_BROWSER||'',meshMode=process.env.KOZZY_MESH4==='1',relayMode=process.env.KOZZY_TEST_RELAY==='1';
 const soakMs=Math.max(60000,Math.min(7200000,Number(process.env.KOZZY_SOAK_MS)||60000));
 const delay=n=>new Promise(r=>setTimeout(r,n)),js=(w,s)=>w.webContents.executeJavaScript(s,true);
 async function membershipSnapshot(w){return await js(w,`(()=>{const r=state.roomStatus?.room,p=state.roomStatus?.pendingCommit;return {selectedRoom:!!state.selectedRoom,selectedGroup:!!state.selectedGroup,active:membershipActive(),verifiedEpoch:state.verifiedCryptoEpoch??null,verifiedRoomMatches:state.verifiedCryptoRoomId===r?.id,roomEpoch:r?.currentEpoch??null,cryptoState:r?.cryptoState??null,pendingCommit:!!p,pendingEpoch:p?.epoch??p?.targetEpoch??null,members:(state.roomStatus?.members||[]).map(m=>({self:m.deviceId===state.identity?.deviceId,state:m.state,revoked:!!m.revoked,role:m.role||null})),modal:els.modal.open?els.modalTitle.textContent:null,connection:document.querySelector('#connection-status')?.textContent,toast:document.querySelector('#toast')?.textContent};})()`).catch(()=>({unavailable:true}));}
 async function meshSnapshot(stage){for(const w of wins){console.log('V6_MESH_DIAGNOSTIC '+JSON.stringify({stage,participant:fixtureNames.get(w),state:await membershipSnapshot(w),requests:(traces.get(w)||[]).slice(-30)}));}}
 async function until(w,expr,label,ms=45000){
- const end=Date.now()+ms;while(Date.now()<end){if(await js(w,expr).catch(()=>false)){checks.push(label);return;}await delay(250);}
+ const end=Date.now()+ms;while(Date.now()<end){if(publicExited)throw Error('Public tunnel exited during '+publicStage);if(await js(w,expr).catch(()=>false)){checks.push(label);return;}await delay(250);}
  const d=await js(w,'({connection:document.querySelector("#connection-status")?.textContent,toast:document.querySelector("#toast")?.textContent,media:document.querySelector("#media-status")?.textContent})').catch(()=>({}));
  throw Error(label+' timeout '+JSON.stringify(d));
 }
@@ -59,7 +59,7 @@ async function copyInvite(w,kind,publicOrigin){
  for(let i=0;i<50&&clipboard.readText()!==link;i++)await delay(100);
  assert.ok(clipboard.readText()===link,'actual clipboard copy failed');clipboard.clear();
  await until(w,'!els.modal.open','copied invite dialog closed');
- w.hide();return url.hash;
+ w.hide();return link;
 }
 async function rejectedInvite(origin,name,fragment,quick){
  const w=await open(origin,name,fragment);
@@ -70,7 +70,7 @@ async function rejectedInvite(origin,name,fragment,quick){
 async function run(){
  if(!server.listening)await new Promise((r,j)=>{server.once('listening',r);server.once('error',j);});
  const origin='http://127.0.0.1:'+server.address().port;
- if(publicBinary){publicTunnel=await require('./tunnel.cjs').startTunnelWithRetry({binary:publicBinary,port:server.address().port,instance:config.selfHostInstance});config.publicOrigin=publicTunnel.origin;}
+ if(publicBinary){const local=await fetch(origin+'/healthz',{redirect:'error',signal:AbortSignal.timeout(4000)});assert.ok(local.ok&&(await local.json()).selfHostInstance===config.selfHostInstance,'local health identity before tunnel');console.log('V6_PUBLIC_LOCAL_HEALTH_OK');publicStage='tunnel-readiness';publicTunnel=await require('./tunnel.cjs').startTunnelWithRetry({binary:publicBinary,port:server.address().port,instance:config.selfHostInstance,onDiagnostic:d=>console.log('V6_TUNNEL_DIAGNOSTIC '+JSON.stringify(d)),onExit:()=>{publicExited=true;console.log('V6_PUBLIC_TUNNEL_EXIT '+JSON.stringify({stage:publicStage}));}},{onRetry:(attempt,error)=>console.log('V6_TUNNEL_RETRY '+JSON.stringify({attempt,error}))});config.publicOrigin=publicTunnel.origin;publicStage='host-bootstrap';}
  const caps=await (await fetch(origin+'/api/v4/capabilities')).json();assert.equal(caps.selfHosted,true);assert.equal(caps.publicOrigin,config.publicOrigin);assert.equal((await fetch(origin+'/readyz')).status,200);
  const alice=await open(origin,'host','#host='+code);
  await until(alice,'!!document.querySelector("#selfhost-invite") && membershipActive() && state.verifiedCryptoEpoch===0','host auto registered and created room');
@@ -81,11 +81,11 @@ async function run(){
  await until(alice,'!els.modal.open && selfHostSettings.profile==="gaming"','RC1 media settings saved');
  let inviteFragment;
  if(publicTunnel){
-  const enroll=await copyInvite(alice,'enroll',publicTunnel.origin);
-  const enrolled=await open(publicTunnel.origin,'enrolled',enroll);
+  publicStage='enroll-copy';const enroll=await copyInvite(alice,'enroll',publicTunnel.origin);
+  publicStage='enroll-open';const enrolled=await open(publicTunnel.origin,'enrolled',new URL(enroll).hash);
   await until(enrolled,'els.connection.textContent.startsWith("Hazır") && !state.identity.isInstanceAdmin && state.groups.length===0 && !state.launchPayload','device invite registered without group access',75000);
-  await rejectedInvite(publicTunnel.origin,'enroll-reuse',enroll,false);
-  inviteFragment=await copyInvite(alice,'quick',publicTunnel.origin);
+  publicStage='enroll-reuse';await rejectedInvite(publicTunnel.origin,'enroll-reuse',new URL(enroll).hash,false);
+  publicStage='quick-copy';const quick=await copyInvite(alice,'quick',publicTunnel.origin);inviteFragment=new URL(quick).hash;publicStage='quick-open';
  }else inviteFragment='#quick='+await js(alice,"(async()=>{const s=await rpc('invite.secret');await api(ACTION.INSTANCE_QUICK_INVITE_CREATE,{inviteId:await rpc('id.random',{prefix:'qinv'}),tokenHash:s.tokenHash,groupId:state.selectedGroup.id,roomId:state.selectedRoom.id,role:'member',expiresAt:Date.now()+600000});return s.token})()");
  const bob=await open(publicTunnel?.origin||origin,'guest',inviteFragment);await submit(bob,'nickname','Test misafir');
  await until(bob,'membershipActive() && state.verifiedCryptoEpoch===1','guest joined MLS without access code',75000);
@@ -181,7 +181,7 @@ async function run(){
  const reply='v6-reply-'+crypto.randomBytes(8).toString('hex');
  await js(bob,'els.chatInput.value='+JSON.stringify(reply)+';sendChat({preventDefault(){}})');
  await until(alice,'els.messages.textContent.includes('+JSON.stringify(reply)+')','guest encrypted reply decrypted');
- if(publicTunnel){await rejectedInvite(publicTunnel.origin,'quick-reuse',inviteFragment,true);assert.equal(await js(bob,'window.isSecureContext'),true);console.log('V6_PUBLIC_BROWSER_RESULT '+JSON.stringify({pass:true,checks,scope:'real HTTPS guest through Quick Tunnel; MLS chat both directions; no cross-network media'}));return;}
+ if(publicTunnel){publicStage='quick-reuse';await rejectedInvite(publicTunnel.origin,'quick-reuse',inviteFragment,true);assert.equal(await js(bob,'window.isSecureContext'),true);console.log('V6_PUBLIC_BROWSER_RESULT '+JSON.stringify({pass:true,checks,scope:'real HTTPS guest through Quick Tunnel; MLS chat both directions; no cross-network media'}));return;}
  // Both explicitly consent to a direct connection. No real STUN/TURN provider.
  if(!relayMode&&!process.env.KOZZY_VIDEO_MATRIX){await js(alice,'(()=>{const now=Date.now.bind(Date);Date.now=()=>now()+60000;return true})()');await js(bob,'(()=>{const now=Date.now.bind(Date);Date.now=()=>now()-60000;return true})()');}
  if(!relayMode&&!process.env.KOZZY_VIDEO_MATRIX)for(const w of [alice,bob])await js(w,`(()=>{const send=selfSignal;window.testSignals=[];selfSignal=async m=>{if(m.kind==='offer'||m.kind==='answer')window.testSignals.push(structuredClone(m));return send(m);};return true;})()`);
@@ -301,4 +301,4 @@ async function run(){
 }
 function end(code){publicTunnel?.stop();for(const w of wins)if(!w.isDestroyed())w.destroy();server.closeAllConnections();server.close(()=>{try{service.close();fs.rmSync(dir,{recursive:true,force:true});}catch{}app.exit(code);});setTimeout(()=>app.exit(code),3000).unref();}
 const watchdog=setTimeout(()=>{console.error('V6 browser timeout',JSON.stringify(checks));end(1);},Math.max(publicBinary?465000:360000,soakMs+360000));
-app.whenReady().then(run).then(()=>{clearTimeout(watchdog);end(0);}).catch(e=>{clearTimeout(watchdog);console.error('V6 browser integration failed:',String(e.message).replace(/#(?:host|quick)=[A-Za-z0-9_-]+/g,'#[redacted]'),JSON.stringify(checks));end(1);});
+app.whenReady().then(run).then(()=>{clearTimeout(watchdog);end(0);}).catch(e=>{clearTimeout(watchdog);console.error('V6 browser integration failed:',String(e.message).replace(/https?:\/\/[^\s"'<>]+/gi,'[address redacted]').replace(/#(?:host|quick|enroll|invite)=[^\s"'<>]+/gi,'#[redacted]')+(publicBinary?' [stage='+publicStage+']':''),JSON.stringify(checks));end(1);});
