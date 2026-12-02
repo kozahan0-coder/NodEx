@@ -65,7 +65,7 @@ async function bootstrapSelfHost(){
  }else if(!state.selectedRoom){
   await selectGroup(state.groups[0].id);if(state.rooms.length)await selectRoom(state.rooms[0].id);
  }
- const b=createButton('Davet bağlantısı oluştur',()=>openGroupInviteModal(),'primary');b.id='selfhost-invite';els.deviceSummary.after(b);
+ const b=createButton('Davet bağlantısı oluştur',()=>openGroupInviteModal(),'primary');b.id='selfhost-invite';els.adminButton.after(b);
 }
 function selfHostControls(s){
  if(s.micLost){if(selfHostGlobalPtt||selfHostPttPending)stopGlobalPtt();if(!selfHostMicLossNotified){selfHostMicLossNotified=true;toast('Mikrofon bağlantısı kesildi. Ses kapatıldı; ayarlardan aygıt seçip mikrofonu veya bas-konuşu yeniden aç.','error');}}else selfHostMicLossNotified=false;

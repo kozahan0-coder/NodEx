@@ -118,3 +118,6 @@ s=re.sub(r'(?m)^(AppPublisher=)KozzyChat$',r'\g<1>NodEx',s)
 s=re.sub(r'(?m)^(Name:\s*"[^"\r\n]*)KozzyChat(?=[^"\r\n]*";)',r'\g<1>NodEx',s)
 p.write_text(s,encoding='utf8')
 assert 'AppName=NodEx' in s and 'AppId=KozzyChat.SelfHosted' in s
+
+# A visible, named input is required for keyboard/screen-reader use and native CI UI automation.
+edit('public/index.html',[("<input id=\"chat-input\" maxlength=", "<input id=\"chat-input\" aria-label=\"Mesaj yaz\" maxlength=")])

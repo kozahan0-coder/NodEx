@@ -50,7 +50,7 @@ async function copyInvite(w,kind,publicOrigin){
   await js(w,'document.querySelector("#new-device-invite").click();true');
  }else{
   if(await js(w,'!els.adminView.classList.contains("hidden")'))await js(w,'els.chatButton.click();true');
-  await js(w,'document.querySelector("#selfhost-invite").click();true');
+  await until(w,'!!document.querySelector("#selfhost-invite")?.getClientRects().length','visible room invite button');await js(w,'document.querySelector("#selfhost-invite").click();true');
  }
  await until(w,'!!els.modal.querySelector("[name=hours]")','real '+kind+' invitation form');
  await js(w,'els.modalSubmit.click();true');
