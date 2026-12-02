@@ -248,7 +248,7 @@ jobs:
         if: runner.os == 'Linux'
         working-directory: source/kozzychat-v5.0.0-beta.8/desktop-dist
         run: |
-          sudo apt-get install -y xvfb xauth xdotool ./kozzychat-selfhost_*.deb
+          sudo apt-get install -y xvfb xauth xdotool xclip ./kozzychat-selfhost_*.deb
           dpkg-query -L kozzychat-selfhost | grep -E '(/usr/bin/|/host-runtime/kozzy-ptt$|/chrome-sandbox$)'
           namei -l /usr/bin/kozzychat-selfhost /opt/kozzychat-selfhost/resources/host-runtime/kozzy-ptt
           stat -c '%a %U:%G %n' /usr/bin/kozzychat-selfhost /opt/kozzychat-selfhost/KozzyChat /opt/kozzychat-selfhost/chrome-sandbox /opt/kozzychat-selfhost/resources/host-runtime/kozzy-ptt

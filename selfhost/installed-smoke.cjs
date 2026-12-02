@@ -5,10 +5,10 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),os=require('nod
 const {spawn,execFile}=require('node:child_process'),{promisify}=require('node:util');
 const exec=promisify(execFile),win=process.platform==='win32',delay=ms=>new Promise(r=>setTimeout(r,ms)),children=[],sockets=[],checks=[];
 const profile=fs.mkdtempSync(path.join(os.tmpdir(),'nodex-installed-guest-'));
-let stage='start';
+let stage='start';const hostMarks=new Set();
 async function wait(label,fn,ms=60000){stage=label;const end=Date.now()+ms;while(Date.now()<end){try{const r=await fn();if(r){checks.push(label);return r;}}catch{}await delay(300);}throw Error(label+' timed out');}
 async function port(){return await new Promise((resolve,reject)=>{const s=net.createServer();s.once('error',reject);s.listen(0,'127.0.0.1',()=>{const n=s.address().port;s.close(()=>resolve(n));});});}
-function launch(exe,args){const p=spawn(exe,args,{stdio:'ignore',detached:!win,windowsHide:false});p.on('error',()=>{});children.push(p);return p;}
+function launch(exe,args,host=false){const p=spawn(exe,args,{stdio:host?['ignore','pipe','pipe']:'ignore',detached:!win,windowsHide:false});p.on('error',()=>{});if(host)for(const stream of [p.stdout,p.stderr])stream?.on('data',chunk=>{for(const m of String(chunk).matchAll(/NODEX_CI_HOST_(CONSENT|SERVER|TUNNEL|WINDOW|LOADED|FAILED)/g))hostMarks.add(m[1]);});children.push(p);return p;}
 async function cdp(p,kind){
  const target=await wait(kind+' CDP target',async()=>{const list=await (await fetch('http://127.0.0.1:'+p+'/json/list',{signal:AbortSignal.timeout(2000)})).json();return list.find(t=>t.type==='page'&&t.webSocketDebuggerUrl&&(kind!=='host'||/^http:\/\/127\.0\.0\.1:/.test(t.url)));},120000);
  const endpoint=new URL(target.webSocketDebuggerUrl);assert.ok(['127.0.0.1','localhost'].includes(endpoint.hostname),'CDP must remain loopback');
@@ -27,7 +27,7 @@ while((Get-Date) -lt $deadline){
   $windows=$root.FindAll([System.Windows.Automation.TreeScope]::Children,[System.Windows.Automation.Condition]::TrueCondition)
   foreach($w in $windows){
     if($w.Current.ProcessId -ne ${pid}){continue}
-    $condition=New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty,'Sunucu oluştur')
+    $condition=[System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty,'Sunucu oluştur')
     $button=$w.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$condition)
     if($button){$button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke();exit 0}
   }
@@ -35,7 +35,7 @@ while((Get-Date) -lt $deadline){
 }
 exit 1`;
   await exec('powershell.exe',['-NoProfile','-NonInteractive','-Command',script],{timeout:70000});checks.push('native host consent');
- }else await wait('native host consent',async()=>{const {stdout}=await exec('xdotool',['search','--onlyvisible','--name','NodEx']);const id=stdout.trim().split(/\s+/)[0];if(!id)return false;await exec('xdotool',['windowfocus','--sync',id]);await exec('xdotool',['key','--window',id,'Return']);return true;},60000);
+ }else await wait('native host consent',async()=>{const {stdout}=await exec('xdotool',['search','--onlyvisible','--name','NodEx']);const id=stdout.trim().split(/\s+/)[0];if(!id)return false;await exec('xdotool',['windowfocus','--sync',id]);await exec('xdotool',['key','Return']);return true;},60000);
 }
 function chrome(){
  const candidates=win?[path.join(process.env.ProgramFiles||'C:\\Program Files','Google','Chrome','Application','chrome.exe'),path.join(process.env['ProgramFiles(x86)']||'C:\\Program Files (x86)','Microsoft','Edge','Application','msedge.exe')]:['/usr/bin/google-chrome','/usr/bin/google-chrome-stable','/usr/bin/chromium'];
@@ -43,7 +43,7 @@ function chrome(){
 }
 async function run(){
  const exe=process.argv[2];assert.ok(exe&&fs.existsSync(exe),'installed executable missing');
- const hp=await port(),gp=await port();const host=launch(exe,['--remote-debugging-address=127.0.0.1','--remote-debugging-port='+hp]);
+ const hp=await port(),gp=await port();const host=launch(exe,['--nodex-ci-acceptance='+hp],true);
  stage='native host consent';await consent(host.pid);
  const h=await cdp(hp,'host');
  await wait('normal host startup, verified room',()=>h.eval('!!document.querySelector("#selfhost-invite") && membershipActive() && state.verifiedCryptoEpoch===0 && state.identity.isInstanceAdmin'),150000);
@@ -51,7 +51,9 @@ async function run(){
  await wait('real installed invite form',()=>h.eval('!!els.modal.querySelector("[name=hours]")'));
  await h.eval('els.modalSubmit.click();true');
  await wait('real installed invite generated',()=>h.eval('!!els.modal.querySelector("[name=shareLink]")'));
- const link=await h.eval('els.modal.querySelector("[name=shareLink]").value'),u=new URL(link);
+ const expected=await h.eval('els.modal.querySelector("[name=shareLink]").value');
+ await h.eval('els.modalSubmit.click();true');
+ const link=await wait('actual installed clipboard invite',async()=>{const result=win?await exec('powershell.exe',['-NoProfile','-NonInteractive','-Command','Get-Clipboard -Raw'],{timeout:4000}):await exec('xclip',['-selection','clipboard','-o'],{timeout:4000});const value=result.stdout.trim();return value===expected?value:false;},20000),u=new URL(link);
  assert.ok(u.protocol==='https:'&&/^[a-z0-9-]+\.trycloudflare\.com$/.test(u.hostname)&&u.hash.startsWith('#quick='),'installed host invite must use validated public HTTPS');
  launch(chrome(),['--headless=new','--disable-gpu','--no-first-run','--no-default-browser-check','--remote-debugging-address=127.0.0.1','--remote-debugging-port='+gp,'--user-data-dir='+profile,'about:blank']);
  const g=await cdp(gp,'guest');await g.send('Page.navigate',{url:link});
@@ -65,4 +67,4 @@ async function run(){
  console.log('NODEX_INSTALLED_ACCEPTANCE '+JSON.stringify({pass:true,platform:process.platform,checks,scope:'installed host normal native consent, real temporary HTTPS, separate Chrome/Edge browser, same CI runner; no physical hardware or separate WAN'}));
 }
 async function cleanup(){for(const s of sockets)try{s.close();}catch{}for(const p of children.reverse()){try{if(win)await exec('taskkill.exe',['/PID',String(p.pid),'/T','/F'],{timeout:8000});else process.kill(-p.pid,'SIGTERM');}catch{}}await delay(500);try{fs.rmSync(profile,{recursive:true,force:true});}catch{}}
-run().catch(()=>{console.error('NODEX_INSTALLED_ACCEPTANCE_FAILED '+JSON.stringify({stage,checks}));process.exitCode=1;}).finally(cleanup);
+run().catch(()=>{console.error('NODEX_INSTALLED_ACCEPTANCE_FAILED '+JSON.stringify({stage,checks,hostMarks:[...hostMarks],hostExit:children[0]?.exitCode??null}));process.exitCode=1;}).finally(cleanup);
