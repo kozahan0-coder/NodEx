@@ -5,7 +5,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),os=require('nod
 const {spawn,execFile}=require('node:child_process'),{promisify}=require('node:util');
 const exec=promisify(execFile),win=process.platform==='win32',delay=ms=>new Promise(r=>setTimeout(r,ms)),children=[],sockets=[],checks=[];
 const profile=fs.mkdtempSync(path.join(os.tmpdir(),'nodex-installed-guest-'));
-let stage='start';const hostMarks=new Set();let hostPid=null,winSnapshot=null,diagFile=null,hostDiagnostics=[],diagFiles=[];
+let stage='start';const hostMarks=new Set();let hostPid=null,winSnapshot=null,driverFailure=null,diagFile=null,hostDiagnostics=[],diagFiles=[];
 async function wait(label,fn,ms=60000){stage=label;const end=Date.now()+ms;while(Date.now()<end){try{const r=await fn();if(r){checks.push(label);return r;}}catch(e){if(e?.code==='HOST_STARTUP_FAILED')throw e;}await delay(300);}throw Error(label+' timed out');}
 async function port(){return await new Promise((resolve,reject)=>{const s=net.createServer();s.once('error',reject);s.listen(0,'127.0.0.1',()=>{const n=s.address().port;s.close(()=>resolve(n));});});}
 function launch(exe,args,host=false){const p=spawn(exe,args,{stdio:host?['ignore','pipe','pipe']:'ignore',detached:!win,windowsHide:false});p.on('error',()=>{});if(host)for(const stream of [p.stdout,p.stderr])stream?.on('data',chunk=>{for(const m of String(chunk).matchAll(/NODEX_CI_HOST_(CONSENT|SERVER|TUNNEL|WINDOW|LOADED|FAILED)/g))hostMarks.add(m[1]);});children.push(p);return p;}
@@ -28,8 +28,13 @@ while((Get-Date) -lt $deadline){
   foreach($w in $windows){
     if($w.Current.ProcessId -ne ${pid}){continue}
     $condition=[System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty,'Sunucu oluştur')
-    $button=$w.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$condition)
-    if($button){$button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke();exit 0}
+    foreach($button in $w.FindAll([System.Windows.Automation.TreeScope]::Descendants,$condition)){
+      try {
+        if(!$button.Current.IsEnabled -or $button.Current.IsOffscreen){continue}
+        $pattern=$null
+        if($button.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern,[ref]$pattern)){$pattern.Invoke();exit 0}
+      } catch {}
+    }
   }
   Start-Sleep -Milliseconds 300
 }
@@ -44,8 +49,9 @@ function chrome(){
 async function windowsUI(action,name='',value='',seconds=75){
  const args=['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',path.join(__dirname,'windows-ui.ps1'),'-HostPid',String(hostPid),'-Action',action,'-TimeoutSeconds',String(seconds),...(name?['-Name',name]:[]),...(value?['-Text',value]:[])];
  try{return (await exec('pwsh.exe',args,{timeout:(seconds+10)*1000,maxBuffer:32768})).stdout.trim();}
- catch{try{const r=await exec('pwsh.exe',['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',path.join(__dirname,'windows-ui.ps1'),'-HostPid',String(hostPid),'-Action','snapshot'],{timeout:10000,maxBuffer:32768});winSnapshot=JSON.parse(r.stdout);}catch{}throw Error('Windows UI automation step failed');}
+ catch(e){driverFailure={driver:'renderer-ui',action,exitCode:Number.isInteger(e?.code)?e.code:null,timedOut:e?.killed===true};await captureWindowsSnapshot();throw Error('Windows UI automation step failed');}
 }
+async function captureWindowsSnapshot(){try{const r=await exec('pwsh.exe',['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',path.join(__dirname,'windows-ui.ps1'),'-HostPid',String(hostPid),'-Action','snapshot'],{timeout:10000,maxBuffer:32768});winSnapshot=JSON.parse(r.stdout);}catch{}}
 async function wStep(label,action,name,value='',seconds=75){stage=label;const r=await windowsUI(action,name,value,seconds);checks.push(label);return r;}
 function readHostDiagnostics(){
  try{hostDiagnostics=fs.readFileSync(diagFile,'utf8').split('\n').filter(Boolean).flatMap(line=>{try{return [JSON.parse(line)];}catch{return []}}).slice(-100);}catch{}
@@ -72,8 +78,12 @@ async function startInstalledHost(exe,hp){
   const args=[...(win?['--force-renderer-accessibility']:['--nodex-ci-acceptance='+hp]),'--nodex-ci-diagnostics='+id];
   const host=launch(exe,args,true);hostPid=host.pid;
   try{
-   if(win){await wStep('native host consent','invoke','Sunucu oluştur');await wStep('native consent dialog closed','gone','Sunucu oluştur');}
-   else{stage='native host consent';await consent(host.pid);}
+   stage='native host consent';
+   // Native Win32 consent uses the system UIAutomation client, not the
+   // Chromium renderer driver's strict control-type filter. Exact process,
+   // label, visible/enabled state and InvokePattern are still required.
+   try{await consent(host.pid);}catch(e){if(win){driverFailure={driver:'native-consent',exitCode:Number.isInteger(e?.code)?e.code:null,timedOut:e?.killed===true};await captureWindowsSnapshot();}throw e;}
+   if(win)await wStep('native consent dialog closed','gone','Sunucu oluştur');
    await wait('installed local server and validated public tunnel ready',()=>{
     readHostDiagnostics();
     if(hostMarks.has('FAILED'))throw Object.assign(Error('installed host startup failed'),{code:'HOST_STARTUP_FAILED'});
@@ -135,4 +145,4 @@ async function run(){
  console.log('NODEX_INSTALLED_ACCEPTANCE '+JSON.stringify({pass:true,platform:process.platform,checks,scope:'installed host normal native consent, real temporary HTTPS, separate Chrome/Edge browser, same CI runner; no physical hardware or separate WAN'}));
 }
 async function cleanup(){for(const s of sockets)try{s.close();}catch{}for(const p of children.reverse()){try{if(win)await exec('taskkill.exe',['/PID',String(p.pid),'/T','/F'],{timeout:8000});else process.kill(-p.pid,'SIGTERM');}catch{}}for(const p of children){p.stdout?.destroy();p.stderr?.destroy();p.unref();}await delay(500);for(const file of diagFiles)try{fs.rmSync(file,{force:true});}catch{}try{fs.rmSync(profile,{recursive:true,force:true});}catch{}}
-run().catch(()=>{console.error('NODEX_INSTALLED_ACCEPTANCE_FAILED '+JSON.stringify({stage,checks,hostMarks:[...hostMarks],hostExit:children.at(-1)?.exitCode??null,winSnapshot,hostDiagnostics:readHostDiagnostics()}));process.exitCode=1;}).finally(cleanup);
+run().catch(()=>{console.error('NODEX_INSTALLED_ACCEPTANCE_FAILED '+JSON.stringify({stage,checks,hostMarks:[...hostMarks],hostExit:children.at(-1)?.exitCode??null,winSnapshot,driverFailure,hostDiagnostics:readHostDiagnostics()}));process.exitCode=1;}).finally(cleanup);
