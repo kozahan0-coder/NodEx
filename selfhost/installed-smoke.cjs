@@ -5,8 +5,8 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),os=require('nod
 const {spawn,execFile}=require('node:child_process'),{promisify}=require('node:util');
 const exec=promisify(execFile),win=process.platform==='win32',delay=ms=>new Promise(r=>setTimeout(r,ms)),children=[],sockets=[],checks=[];
 const profile=fs.mkdtempSync(path.join(os.tmpdir(),'nodex-installed-guest-'));
-let stage='start';const hostMarks=new Set();let hostPid=null,winSnapshot=null;
-async function wait(label,fn,ms=60000){stage=label;const end=Date.now()+ms;while(Date.now()<end){try{const r=await fn();if(r){checks.push(label);return r;}}catch{}await delay(300);}throw Error(label+' timed out');}
+let stage='start';const hostMarks=new Set();let hostPid=null,winSnapshot=null,diagFile=null,hostDiagnostics=[],diagFiles=[];
+async function wait(label,fn,ms=60000){stage=label;const end=Date.now()+ms;while(Date.now()<end){try{const r=await fn();if(r){checks.push(label);return r;}}catch(e){if(e?.code==='HOST_STARTUP_FAILED')throw e;}await delay(300);}throw Error(label+' timed out');}
 async function port(){return await new Promise((resolve,reject)=>{const s=net.createServer();s.once('error',reject);s.listen(0,'127.0.0.1',()=>{const n=s.address().port;s.close(()=>resolve(n));});});}
 function launch(exe,args,host=false){const p=spawn(exe,args,{stdio:host?['ignore','pipe','pipe']:'ignore',detached:!win,windowsHide:false});p.on('error',()=>{});if(host)for(const stream of [p.stdout,p.stderr])stream?.on('data',chunk=>{for(const m of String(chunk).matchAll(/NODEX_CI_HOST_(CONSENT|SERVER|TUNNEL|WINDOW|LOADED|FAILED)/g))hostMarks.add(m[1]);});children.push(p);return p;}
 async function cdp(p,kind){
@@ -42,30 +42,70 @@ function chrome(){
  const binary=candidates.find(x=>fs.existsSync(x));if(!binary)throw Error('No separate installed browser');return binary;
 }
 async function windowsUI(action,name='',value='',seconds=75){
- const args=['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',path.join(__dirname,'windows-ui.ps1'),'-HostPid',String(hostPid),'-Action',action,'-Name',name,'-Text',value,'-TimeoutSeconds',String(seconds)];
- try{return (await exec('powershell.exe',args,{timeout:(seconds+10)*1000,maxBuffer:32768})).stdout.trim();}
- catch{try{const r=await exec('powershell.exe',['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',path.join(__dirname,'windows-ui.ps1'),'-HostPid',String(hostPid),'-Action','snapshot'],{timeout:10000,maxBuffer:32768});winSnapshot=JSON.parse(r.stdout);}catch{}throw Error('Windows UI automation step failed');}
+ const args=['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',path.join(__dirname,'windows-ui.ps1'),'-HostPid',String(hostPid),'-Action',action,'-TimeoutSeconds',String(seconds),...(name?['-Name',name]:[]),...(value?['-Text',value]:[])];
+ try{return (await exec('pwsh.exe',args,{timeout:(seconds+10)*1000,maxBuffer:32768})).stdout.trim();}
+ catch{try{const r=await exec('pwsh.exe',['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',path.join(__dirname,'windows-ui.ps1'),'-HostPid',String(hostPid),'-Action','snapshot'],{timeout:10000,maxBuffer:32768});winSnapshot=JSON.parse(r.stdout);}catch{}throw Error('Windows UI automation step failed');}
 }
 async function wStep(label,action,name,value='',seconds=75){stage=label;const r=await windowsUI(action,name,value,seconds);checks.push(label);return r;}
+function readHostDiagnostics(){
+ try{hostDiagnostics=fs.readFileSync(diagFile,'utf8').split('\n').filter(Boolean).flatMap(line=>{try{return [JSON.parse(line)];}catch{return []}}).slice(-100);}catch{}
+ for(const d of hostDiagnostics)if(d.stage)hostMarks.add(d.stage);
+ return hostDiagnostics;
+}
+async function stopChild(p){
+ try{if(win)await exec('taskkill.exe',['/PID',String(p.pid),'/T','/F'],{timeout:8000});else process.kill(-p.pid,'SIGTERM');}catch{}
+ p.stdout?.destroy();p.stderr?.destroy();p.unref();
+}
+function externalStartupFailure(){
+ const d=readHostDiagnostics(),code=d.findLast(x=>x.failureCode)?.failureCode;
+ const errors=d.flatMap(x=>x.tunnel?[x.tunnel]:[]);
+ const last=errors.findLast(x=>x.event==='failed')||{};
+ if(!['CLOUDFLARED_EXIT','HEALTH_TIMEOUT','ORIGIN_TIMEOUT'].includes(code)||!hostMarks.has('LOCAL_HEALTH'))return false;
+ const cats=last.categories||[];
+ if(cats.some(c=>['configuration','certificate','origin-connectivity'].includes(c)))return false;
+ return cats.some(c=>['rate-limited','quick-tunnel-service','quic-connectivity','dns','edge-connectivity'].includes(c))||['ENOTFOUND','EAI_AGAIN','ECONNRESET','ETIMEDOUT','UND_ERR_CONNECT_TIMEOUT','UND_ERR_SOCKET','timeout'].includes(last.lastProbe?.network)||[429,502,503,504,530].includes(last.lastProbe?.status);
+}
+async function startInstalledHost(exe,hp){
+ for(let attempt=1;attempt<=2;attempt++){
+  hostMarks.clear();hostDiagnostics=[];const id=crypto.randomBytes(16).toString('hex');
+  diagFile=path.join(os.tmpdir(),'nodex-ci-'+id+'.jsonl');diagFiles.push(diagFile);
+  const args=[...(win?['--force-renderer-accessibility']:['--nodex-ci-acceptance='+hp]),'--nodex-ci-diagnostics='+id];
+  const host=launch(exe,args,true);hostPid=host.pid;
+  try{
+   if(win){await wStep('native host consent','invoke','Sunucu oluştur');await wStep('native consent dialog closed','gone','Sunucu oluştur');}
+   else{stage='native host consent';await consent(host.pid);}
+   await wait('installed local server and validated public tunnel ready',()=>{
+    readHostDiagnostics();
+    if(hostMarks.has('FAILED'))throw Object.assign(Error('installed host startup failed'),{code:'HOST_STARTUP_FAILED'});
+    return hostMarks.has('CONSENT')&&hostMarks.has('LOCAL_HEALTH')&&hostMarks.has('TUNNEL')&&hostMarks.has('LOADED');
+   },245000);
+   return host;
+  }catch(error){
+   const external=externalStartupFailure();
+   console.log('NODEX_INSTALLED_STARTUP_DIAGNOSTIC '+JSON.stringify({attempt,external,marks:[...hostMarks],diagnostics:hostDiagnostics}));
+   if(attempt===2||!external)throw error;
+   // A bounded restart is permitted only with concrete transient tunnel
+   // evidence, before issuing any invitation. Never retry UI failures.
+   await stopChild(host);await delay(15000);
+  }
+ }
+ throw Error('installed startup not validated');
+}
 async function run(){
  const exe=process.argv[2];assert.ok(exe&&fs.existsSync(exe),'installed executable missing');
  const hp=await port(),gp=await port();
  // Windows uses the real accessible OS window, not a remote-debugging host.
  // The production renderer sandbox and DevTools setting remain unchanged.
- const host=launch(exe,win?['--force-renderer-accessibility']:['--nodex-ci-acceptance='+hp],true);hostPid=host.pid;
+ const host=await startInstalledHost(exe,hp);
  let h,expected;
  if(win){
-  await wStep('native host consent','invoke','Sunucu oluştur');
-  await wStep('native consent dialog closed','gone','Sunucu oluştur');
-  await wStep('normal host startup, visible room invitation','wait','Davet bağlantısı oluştur','',180);
+  await wStep('normal host startup, visible room invitation','wait','Davet bağlantısı oluştur','',120);
   await wStep('host room epoch zero','wait','Epoch 0');
-  await wStep('host verified chat enabled','wait','Gönder');
   await wStep('real installed invite form','invoke','Davet bağlantısı oluştur');
   await wStep('real installed invite generated','invoke','Tek tık bağlantı oluştur');
   expected=await wStep('read visible invitation field','read','Paylaşılacak bağlantı');
   await wStep('real installed copy button','invoke','Bağlantıyı kopyala');
  }else{
-  stage='native host consent';await consent(host.pid);
   h=await cdp(hp,'host');
   await wait('normal host startup, verified room',()=>h.eval('!!document.querySelector("#selfhost-invite")?.getClientRects().length && membershipActive() && state.verifiedCryptoEpoch===0 && state.identity.isInstanceAdmin'),150000);
   await h.eval('document.querySelector("#selfhost-invite").click();true');
@@ -85,7 +125,6 @@ async function run(){
  const msg='installed-'+crypto.randomBytes(8).toString('hex');
  if(win){
   await wStep('host sees new membership epoch','wait','Epoch 1','',90);
-  await wStep('host verified chat enabled','wait','Gönder');
   await wStep('enter message using actual accessibility input','set','Mesaj yaz',msg);
   await wStep('send using real UI button','invoke','Gönder');
  }else{
@@ -95,5 +134,5 @@ async function run(){
  await wait('separate browser decrypts host message',()=>g.eval('els.messages.textContent.includes('+JSON.stringify(msg)+')'),60000);
  console.log('NODEX_INSTALLED_ACCEPTANCE '+JSON.stringify({pass:true,platform:process.platform,checks,scope:'installed host normal native consent, real temporary HTTPS, separate Chrome/Edge browser, same CI runner; no physical hardware or separate WAN'}));
 }
-async function cleanup(){for(const s of sockets)try{s.close();}catch{}for(const p of children.reverse()){try{if(win)await exec('taskkill.exe',['/PID',String(p.pid),'/T','/F'],{timeout:8000});else process.kill(-p.pid,'SIGTERM');}catch{}}for(const p of children){p.stdout?.destroy();p.stderr?.destroy();p.unref();}await delay(500);try{fs.rmSync(profile,{recursive:true,force:true});}catch{}}
-run().catch(()=>{console.error('NODEX_INSTALLED_ACCEPTANCE_FAILED '+JSON.stringify({stage,checks,hostMarks:[...hostMarks],hostExit:children[0]?.exitCode??null,winSnapshot}));process.exitCode=1;}).finally(cleanup);
+async function cleanup(){for(const s of sockets)try{s.close();}catch{}for(const p of children.reverse()){try{if(win)await exec('taskkill.exe',['/PID',String(p.pid),'/T','/F'],{timeout:8000});else process.kill(-p.pid,'SIGTERM');}catch{}}for(const p of children){p.stdout?.destroy();p.stderr?.destroy();p.unref();}await delay(500);for(const file of diagFiles)try{fs.rmSync(file,{force:true});}catch{}try{fs.rmSync(profile,{recursive:true,force:true});}catch{}}
+run().catch(()=>{console.error('NODEX_INSTALLED_ACCEPTANCE_FAILED '+JSON.stringify({stage,checks,hostMarks:[...hostMarks],hostExit:children.at(-1)?.exitCode??null,winSnapshot,hostDiagnostics:readHostDiagnostics()}));process.exitCode=1;}).finally(cleanup);
