@@ -1,6 +1,6 @@
-# KozzyChat 6.0.0 — Self-Hosted & Browser Edition
+# NodEx 6.0.0 — Self-Hosted & Browser Edition
 
-Release candidate promotion, awaiting Final installer regression. Source baseline: RC4 `7686628e9f775cbcf962e2190175b78ba14120c9`; GitHub Actions run [46790914869](https://github.com/kozahan0-coder/KozzyChat/actions/runs/46790914869), all required jobs successful. This promotion changes version strings, package labels, CI soak scheduling and documentation only; the RC4 media, authentication and encryption engine is unchanged. V5 remains on its existing branch.
+NodEx (formerly KozzyChat) 6.0.0 — release of the validated self-hosted V6 line. Final baseline run [46808332904](https://github.com/kozahan0-coder/KozzyChat/actions/runs/46808332904) passed all required jobs. Source baseline: RC4 `7686628e9f775cbcf962e2190175b78ba14120c9`; GitHub Actions run [46790914869](https://github.com/kozahan0-coder/KozzyChat/actions/runs/46790914869), all required jobs successful. The original final promotion changed version strings, package labels, CI soak scheduling and documentation only; the RC4 media, authentication and encryption engine is unchanged. V5 remains on its existing branch.
 
 ## Verified in automated tests
 
@@ -28,4 +28,11 @@ Install on host Windows x64 or Ubuntu amd64, open application, approve creating 
 
 ## Final gate
 
-Run the existing unit/security checks, high-resolution matrix, two-client and four-client integration checks, TURN and public HTTPS checks, and both installer verification jobs. Since RC4 completed its two-hour test without failure and the media engine is unchanged, use the default short mesh regression for this metadata-only promotion; the two-hour test is available through workflow_dispatch extended_soak. Only call the Final installers validated after the Final run passes.
+Run the existing unit/security checks, high-resolution matrix, two-client and four-client integration checks, TURN and public HTTPS checks, and both installer verification jobs. Since RC4 completed its two-hour test without failure and the media engine is unchanged, use the default short mesh regression for this metadata-only promotion; the two-hour test is available through workflow_dispatch extended_soak. NodEx rebrand rebuilds and verifies the installers before publication. The repository remains private. The legacy installation identifiers are retained for compatible upgrades.
+
+## Downloads
+- `NodEx-6.0.0-Windows-x64-Setup.exe`
+- `NodEx-6.0.0-Ubuntu-amd64.deb`
+- `SHA256SUMS.txt`
+
+Download from the release assets; verify SHA-256 before installing. Windows SmartScreen may warn because the setup is unsigned. On Ubuntu install with `sudo apt install ./NodEx-6.0.0-Ubuntu-amd64.deb`.

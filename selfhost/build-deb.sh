@@ -23,7 +23,7 @@ chmod 755 "$stage/usr/bin/kozzychat-selfhost"
 cat > "$stage/usr/share/applications/io.kozzychat.SelfHosted.desktop" <<'DESKTOP'
 [Desktop Entry]
 Type=Application
-Name=KozzyChat Self-Hosted
+Name=NodEx
 Exec=/usr/bin/kozzychat-selfhost
 Icon=applications-internet
 Terminal=false
@@ -57,7 +57,7 @@ cat > "$stage/DEBIAN/control" <<CONTROL
 Package: kozzychat-selfhost
 Version: 6.0.0
 Architecture: amd64
-Maintainer: KozzyChat
+Maintainer: NodEx
 Section: net
 Priority: optional
 Installed-Size: $size

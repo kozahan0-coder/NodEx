@@ -30,7 +30,7 @@ function installNativeMedia({ipcMain,dialog,win,runtime,trusted}){
    const info=await exec('pactl',['info'],{timeout:3000,maxBuffer:4096,env:{...process.env,LC_ALL:'C'}}).then(x=>x.stdout).catch(()=> '');
    const nativePulse=/^Server Name:\s*pulseaudio\s*$/im.test(info);
    const inputs=nativePulse?await list('sink-inputs').catch(()=>[]):[];
-   const candidates=inputs.filter(x=>Number.isInteger(x.index)&&Number.isInteger(x.sink)&&!x.corked&&x.properties?.['application.name']&&!/kozzychat/i.test(x.properties['application.name'])).slice(0,20);
+   const candidates=inputs.filter(x=>Number.isInteger(x.index)&&Number.isInteger(x.sink)&&!x.corked&&x.properties?.['application.name']&&!/(?:kozzychat|nodex)/i.test(x.properties['application.name'])).slice(0,20);
    const title=x=>String(x.properties['application.name']).replace(/[\r\n&]/g,' ').slice(0,70)+' (#'+x.index+')';
    const r=await dialog.showMessageBox(win,{type:'warning',title:'Ses paylaşımı',message:'Paylaşılacak ses kaynağını seç',detail:'Uygulama seçimi yalnızca doğrulanan PulseAudio sunucularında gösterilir. Tüm sistem sesi seçeneği bildirimleri ve diğer uygulamaları da paylaşabilir.',buttons:['Hayır','Tüm sistem sesi',...candidates.map(title)],defaultId:0,cancelId:0,noLink:true});
    if(!r.response||generation!==audioGeneration||!valid(e))return false;

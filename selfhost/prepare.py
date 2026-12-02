@@ -57,6 +57,19 @@ app.write_text(s,encoding='utf8')
 desktop=root/'desktop'
 shutil.copyfile('selfhost/system-audio-worklet.js',root/'public/vendor/v6-system-audio.js')
 for f in ('host-main.cjs','tunnel.cjs','native-preload.cjs','native-media.cjs'):shutil.copyfile(Path('selfhost')/f,desktop/f)
-pkg=desktop/'package.json';data=json.loads(pkg.read_text());data.update(name='kozzychat-selfhost',productName='KozzyChat Self-Hosted',version='6.0.0',main='host-main.cjs');pkg.write_text(json.dumps(data,indent=2))
+pkg=desktop/'package.json';data=json.loads(pkg.read_text());data.update(name='kozzychat-selfhost',productName='NodEx',version='6.0.0',main='host-main.cjs');pkg.write_text(json.dumps(data,indent=2))
 shutil.copyfile('selfhost/build-deb.sh',desktop/'build-deb.sh')
-p=desktop/'windows-installer.iss';s=p.read_text().replace('AppId=KozzyChat.Desktop','AppId=KozzyChat.SelfHosted').replace('AppName=KozzyChat\n','AppName=KozzyChat Self-Hosted\n').replace('AppVersion=5.0.0-beta.8','AppVersion=6.0.0').replace('Programs\\KozzyChat','Programs\\KozzyChat-SelfHosted').replace('DefaultGroupName=KozzyChat','DefaultGroupName=KozzyChat Self-Hosted').replace('kozzychat-5.0.0-beta.8-win-x64-setup','kozzychat-selfhost-6.0.0-win-x64-setup');p.write_text(s)
+p=desktop/'windows-installer.iss';s=p.read_text().replace('AppId=KozzyChat.Desktop','AppId=KozzyChat.SelfHosted').replace('AppName=KozzyChat\n','AppName=NodEx\n').replace('AppVersion=5.0.0-beta.8','AppVersion=6.0.0').replace('Programs\\KozzyChat','Programs\\KozzyChat-SelfHosted').replace('DefaultGroupName=KozzyChat','DefaultGroupName=NodEx').replace('kozzychat-5.0.0-beta.8-win-x64-setup','NodEx-6.0.0-Windows-x64-setup');p.write_text(s)
+
+# Brand only human-visible HTML and installer labels. Keep protocol, AppId, executable and storage identifiers stable.
+import re
+for html in (root/'public').glob('*.html'):
+ s=html.read_text(encoding='utf8')
+ s=re.sub(r'>([^<>]*KozzyChat[^<>]*)<',lambda m:'>'+m.group(1).replace('KozzyChat','NodEx')+'<',s)
+ s=re.sub(r'((?:alt|title|aria-label)\s*=\s*["\'])([^"\']*KozzyChat[^"\']*)(["\'])',lambda m:m.group(1)+m.group(2).replace('KozzyChat','NodEx')+m.group(3),s)
+ html.write_text(s,encoding='utf8')
+p=desktop/'windows-installer.iss';s=p.read_text(encoding='utf8')
+s=re.sub(r'(?m)^(AppPublisher=)KozzyChat$',r'\g<1>NodEx',s)
+s=re.sub(r'(?m)^(Name:\s*"[^"\r\n]*)KozzyChat(?=[^"\r\n]*";)',r'\g<1>NodEx',s)
+p.write_text(s,encoding='utf8')
+assert 'AppName=NodEx' in s and 'AppId=KozzyChat.SelfHosted' in s

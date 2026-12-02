@@ -1,4 +1,4 @@
-# KozzyChat 6.0 — Self-Hosted & Browser Edition
+# NodEx 6.0 — Self-Hosted & Browser Edition
 
 V6 is a separate branch, never deployed to the existing Worker. Reuses V5 reviewed source and MLS consensus repair. Desktop creates a fresh local SQLite host, starts bundled cloudflared Quick Tunnel, verifies public endpoint belongs to this instance, automatically registers the local host and creates Friends/General. Existing one-use MLS invite is generated against the public HTTPS origin; browser guest does not need desktop installation. No Worker, Cloudflare account, API key, TURN or SFU allocation. Cloudflared 2026.11.2 pinned by official release SHA256. Public STUN is free; Quick Tunnels are temporary and intended for development/testing, without SLA.
 
@@ -25,7 +25,7 @@ RC1 repair round: explicit DEB archive root and executable mode, diagnostic name
 Application-specific audio is currently limited to native PulseAudio; PipeWire-Pulse gets the explicit whole-output option only. The regression test plays 440 Hz and 880 Hz simultaneously, selects the first application, measures both frequencies in captured PCM, and requires the unwanted signal to be below 10% of the selected signal; then verifies capture ends when the chosen stream disappears. No production claim until CI passes.
 
 ## RC2 network/native
-Opt-in session-only user-supplied TURN configuration (including relay-only policy); default remains direct, no accounts or paid service added. TURN is not provided by KozzyChat. Online event retries incomplete peers. Wayland uses XDG GlobalShortcuts with explicit compositor permission, bounded 30-second hold and safe fallback to focused V if unavailable; needs real compositor verification. No /dev/input or privileged keyboard access. Debian package adds Python DBus/GLib portal dependencies and reverse-DNS desktop entry. PipeWire per-application audio remains disabled pending isolation qualification. RC1 baseline green run 46708869008.
+Opt-in session-only user-supplied TURN configuration (including relay-only policy); default remains direct, no accounts or paid service added. TURN is not provided by NodEx. Online event retries incomplete peers. Wayland uses XDG GlobalShortcuts with explicit compositor permission, bounded 30-second hold and safe fallback to focused V if unavailable; needs real compositor verification. No /dev/input or privileged keyboard access. Debian package adds Python DBus/GLib portal dependencies and reverse-DNS desktop entry. PipeWire per-application audio remains disabled pending isolation qualification. RC1 baseline green run 46708869008.
 
 RC2 CI expansion: four sequential MLS members, six mesh edges, each member receives three audio routes, configurable 60-second / two-hour soak via workflow dispatch input; main process RSS sampled (not full system RAM). Local authenticated coturn with relay-only ICE verifies both endpoints select relay candidates and then runs media tests. This is a local test, not a CGNAT/WAN guarantee and not a bundled public TURN service. PipeWire remains whole-output only. Wayland portal helper syntax checked; real compositor behavior still needs testing.
 
@@ -55,3 +55,6 @@ RC4 run 46789992950: existing two-client audio/video, TURN and HTTPS passed; hig
 
 ## 6.0.0 Final promotion
 See [RELEASE-6.0.md](RELEASE-6.0.md) for the verified RC4 baseline, measured limitations, and Final validation gate. No runtime feature or security logic changes; version metadata only. Full two-hour soak remains an explicit manual CI option after RC4's successful 720-sample run.
+
+## NodEx branding and release
+Visible product name: NodEx. Existing package ID, installer AppId, data directory, executable filename and cryptographic domain separation strings intentionally remain unchanged for compatibility. Do not globally replace protocol or storage identifiers. The release workflow publishes tested Windows and Ubuntu binaries, SHA256SUMS.txt and release notes to the existing private repository only after all required jobs succeed.

@@ -28,7 +28,7 @@ async function open(origin,name,hash){
  const w=new BrowserWindow({show:false,webPreferences:{session:ses,sandbox:true,contextIsolation:true,nodeIntegration:false,backgroundThrottling:false}});
  wins.push(w);fixtureNames.set(w,name);const trace=[];traces.set(w,trace);
  if(meshMode){ses.webRequest.onCompleted({urls:['<all_urls>']},d=>{try{const u=new URL(d.url);if(u.pathname.startsWith('/api/')){trace.push({method:d.method,path:u.pathname.replace(/[A-Za-z0-9_-]{20,}/g,'[id]'),status:d.statusCode});if(trace.length>80)trace.shift();}}catch{}});}
- await w.loadURL(origin+'/'+hash);return w;
+ await w.loadURL(origin+'/'+hash);await until(w,'document.title.includes("NodEx")','NodEx browser branding');return w;
 }
 async function noExternalIce(w){const options=relayMode?{iceServers:[{urls:'turn:127.0.0.1:34789?transport=udp',username:'fixture',credential:'fixture-local-only'}],iceTransportPolicy:'relay'}:{iceServers:[],iceTransportPolicy:'all'};await js(w,'(()=>{const original=createSelfHostCall;createSelfHostCall=o=>original({...o,...'+JSON.stringify(options)+'});const PC=window.RTCPeerConnection;window.testPeers=[];window.RTCPeerConnection=class extends PC{constructor(...a){super(...a);window.testPeers.push(this);}};return true;})()');}
 async function submit(w,name,value){

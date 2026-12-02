@@ -3,7 +3,7 @@ const {app,BrowserWindow,dialog,session,desktopCapturer,Menu,ipcMain}=require('e
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const {startTunnelWithRetry}=require('./tunnel.cjs');
 const {installNativeMedia}=require('./native-media.cjs');
-app.setName('KozzyChat Self-Hosted');
+app.setName('NodEx');
 const userData=path.join(app.getPath('appData'),'KozzyChat-SelfHosted');fs.mkdirSync(userData,{recursive:true,mode:0o700});app.setPath('userData',userData);
 let win,server,service,tunnel,stopNative,closing=false;
 function stop(){
@@ -13,7 +13,7 @@ function stop(){
 }
 app.on('before-quit',stop);app.on('window-all-closed',()=>app.quit());
 async function start(){
- const consent=await dialog.showMessageBox({type:'question',title:'KozzyChat 6.0',message:'Arkadaşların için özel sunucu oluştur',detail:'Sunucu bu bilgisayarda çalışır. Geçici HTTPS daveti oluşturulur. Uygulamayı kapatırsan görüşme sona erer. Doğrudan WebRTC bağlantısında katılımcılar IP adreslerini görebilir; bazı ağlarda ses ve ekran bağlantısı kurulamayabilir.',buttons:['Vazgeç','Sunucu oluştur'],defaultId:1,cancelId:0,noLink:true});
+ const consent=await dialog.showMessageBox({type:'question',title:'NodEx 6.0',message:'Arkadaşların için özel sunucu oluştur',detail:'Sunucu bu bilgisayarda çalışır. Geçici HTTPS daveti oluşturulur. Uygulamayı kapatırsan görüşme sona erer. Doğrudan WebRTC bağlantısında katılımcılar IP adreslerini görebilir; bazı ağlarda ses ve ekran bağlantısı kurulamayabilir.',buttons:['Vazgeç','Sunucu oluştur'],defaultId:1,cancelId:0,noLink:true});
  if(consent.response!==1)return app.quit();
  const runtime=app.isPackaged?path.join(process.resourcesPath,'host-runtime'):path.resolve(__dirname,'../host-runtime');
  const binary=path.join(runtime,process.platform==='win32'?'cloudflared.exe':'cloudflared');
@@ -25,7 +25,7 @@ async function start(){
  service=createApplication({config});server=service.app.listen(0,'127.0.0.1');
  await new Promise((resolve,reject)=>{server.once('listening',resolve);server.once('error',reject);});
  const port=server.address().port,origin='http://127.0.0.1:'+port;
- tunnel=await startTunnelWithRetry({binary,port,instance,onExit:()=>{if(!closing){dialog.showErrorBox('KozzyChat','Davet tüneli kapandı. Yeni bir sunucu oluşturmak için uygulamayı yeniden aç.');app.quit();}}});
+ tunnel=await startTunnelWithRetry({binary,port,instance,onExit:()=>{if(!closing){dialog.showErrorBox('NodEx','Davet tüneli kapandı. Yeni bir sunucu oluşturmak için uygulamayı yeniden aç.');app.quit();}}});
  if(closing){tunnel.stop();return;}
  config.publicOrigin=tunnel.origin;
  const ses=session.fromPartition('kozzy-host-'+instance);
@@ -48,12 +48,12 @@ async function start(){
   }catch{cb({});}
  });
  ses.on('will-download',e=>e.preventDefault());
- win=new BrowserWindow({width:1250,height:820,minWidth:800,minHeight:600,title:'KozzyChat 6.0',webPreferences:{session:ses,preload:path.join(__dirname,'native-preload.cjs'),sandbox:true,contextIsolation:true,nodeIntegration:false,webSecurity:true,devTools:false,backgroundThrottling:false}});
+ win=new BrowserWindow({width:1250,height:820,minWidth:800,minHeight:600,title:'NodEx 6.0',webPreferences:{session:ses,preload:path.join(__dirname,'native-preload.cjs'),sandbox:true,contextIsolation:true,nodeIntegration:false,webSecurity:true,devTools:false,backgroundThrottling:false}});
  stopNative=installNativeMedia({ipcMain,dialog,win,runtime,trusted});
  win.webContents.setWindowOpenHandler(()=>({action:'deny'}));
  win.webContents.on('will-navigate',(e,u)=>{if(!trusted(u))e.preventDefault();});
  win.webContents.on('will-redirect',e=>e.preventDefault());
- Menu.setApplicationMenu(Menu.buildFromTemplate([{label:'KozzyChat',submenu:[{label:'Sunucuyu kapat',click:()=>app.quit()},{role:'quit'}]}]));
+ Menu.setApplicationMenu(Menu.buildFromTemplate([{label:'NodEx',submenu:[{label:'Sunucuyu kapat',click:()=>app.quit()},{role:'quit'}]}]));
  await win.loadURL(origin+'/#host='+code);
 }
-if(!app.requestSingleInstanceLock())app.quit();else app.whenReady().then(async()=>{if(process.argv.includes('--verify-install')){const runtime=path.join(process.resourcesPath,'host-runtime');for(const name of ['server.js',process.platform==='win32'?'cloudflared.exe':'cloudflared',process.platform==='win32'?'kozzy-ptt.exe':'kozzy-ptt','public/vendor/v6-noise/rnnoise.wasm','wayland-ptt.py'])fs.accessSync(path.join(runtime,name),fs.constants.R_OK);const probe=new BrowserWindow({show:false,webPreferences:{sandbox:true,contextIsolation:true,nodeIntegration:false}});await probe.loadURL('about:blank');if(!await probe.webContents.executeJavaScript('typeof process === "undefined"'))throw Error('Renderer isolation failed');console.log('KOZZY_INSTALL_OK');probe.destroy();app.exit(0);return;}await start();}).catch(e=>{if(process.argv.includes('--verify-install')){console.error('KOZZY_INSTALL_FAILED',String(e.message).slice(0,250));app.exit(1);return;}dialog.showErrorBox('KozzyChat başlatılamadı',String(e.message).slice(0,250));stop();app.quit();});
+if(!app.requestSingleInstanceLock())app.quit();else app.whenReady().then(async()=>{if(process.argv.includes('--verify-install')){const runtime=path.join(process.resourcesPath,'host-runtime');for(const name of ['server.js',process.platform==='win32'?'cloudflared.exe':'cloudflared',process.platform==='win32'?'kozzy-ptt.exe':'kozzy-ptt','public/vendor/v6-noise/rnnoise.wasm','wayland-ptt.py'])fs.accessSync(path.join(runtime,name),fs.constants.R_OK);const probe=new BrowserWindow({show:false,webPreferences:{sandbox:true,contextIsolation:true,nodeIntegration:false}});await probe.loadURL('about:blank');if(!await probe.webContents.executeJavaScript('typeof process === "undefined"'))throw Error('Renderer isolation failed');console.log('KOZZY_INSTALL_OK');probe.destroy();app.exit(0);return;}await start();}).catch(e=>{if(process.argv.includes('--verify-install')){console.error('KOZZY_INSTALL_FAILED',String(e.message).slice(0,250));app.exit(1);return;}dialog.showErrorBox('NodEx başlatılamadı',String(e.message).slice(0,250));stop();app.quit();});

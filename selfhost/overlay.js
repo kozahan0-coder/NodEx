@@ -27,7 +27,7 @@ async function selfSignal(message){
  await rpc('outbox.ack',{id:eventId});
 }
 async function selfHostName(){
- return new Promise((resolve,reject)=>openModal({title:'KozzyChat görüşmesine katıl',html:'<div class="stack"><label>Takma adın<input name="nickname" maxlength="48" required autofocus></label><p>Hesap açman veya program kurman gerekmiyor.</p></div>',submit:'Devam et',onSubmit:async f=>{const n=String(f.get('nickname')).trim();if(!n)throw Error('Takma ad gerekli');resolve(n);},onCancel:()=>reject(Error('Katılım iptal edildi'))}));
+ return new Promise((resolve,reject)=>openModal({title:'NodEx görüşmesine katıl',html:'<div class="stack"><label>Takma adın<input name="nickname" maxlength="48" required autofocus></label><p>Hesap açman veya program kurman gerekmiyor.</p></div>',submit:'Devam et',onSubmit:async f=>{const n=String(f.get('nickname')).trim();if(!n)throw Error('Takma ad gerekli');resolve(n);},onCancel:()=>reject(Error('Katılım iptal edildi'))}));
 }
 async function bootstrapSelfHost(){
  if(!state.capabilities.selfHosted)return;selfHostSettingsUi();if(!state.identity.isInstanceAdmin)return;
@@ -93,3 +93,6 @@ function bindSelfHost(){
  window.addEventListener('blur',()=>{if(!selfHostGlobalPtt)selfHostCall?.release();});window.addEventListener('offline',()=>{selfHostCall?.release();els.mediaStatus.textContent='Ağ kesildi; bağlantı yeniden deneniyor…';});window.addEventListener('online',()=>selfHostCall?.recover());window.addEventListener('pagehide',()=>{stopSelfHost();selfHostSettings.turnSecret='';selfHostSettings.turnUser='';});document.addEventListener('visibilitychange',()=>{if(document.hidden&&!selfHostGlobalPtt)selfHostCall?.release();});document.addEventListener('focusin',e=>{if(PushToTalk.editable(e.target)&&!selfHostGlobalPtt)selfHostCall?.release();});
 }
 bindSelfHost();
+
+// Branding only, no protocol or storage identifier changes.
+document.title='NodEx';
