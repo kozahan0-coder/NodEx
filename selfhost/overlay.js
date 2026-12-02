@@ -7,7 +7,7 @@ function stopGlobalPtt(){
 }
 function selfHostNativePtt(down){
  if(!selfHostCall||(!selfHostGlobalPtt&&!selfHostPttPending))return;
- if(down===null){selfHostGlobalPtt=false;selfHostPttPending=false;selfHostPttArmed=false;selfHostCall.release();selfHostControls(selfHostCall.state());}
+ if(down===null){++selfHostPttGeneration;selfHostGlobalPtt=false;selfHostPttPending=false;selfHostPttArmed=false;selfHostCall.release();selfHostControls(selfHostCall.state());}
  else if(!down){selfHostPttArmed=true;selfHostCall.release();}
  else if(selfHostGlobalPtt&&selfHostPttArmed)selfHostCall.press();
 }

@@ -48,7 +48,7 @@ function createSelfHostCall({deviceId,binding,send,check,members,onTrack,onState
   for(const r of rows){if(r.deviceId!==deviceId&&members().includes(r.deviceId)&&typeof r.sessionId==='string'&&/^[a-f0-9-]{36}$/.test(r.sessionId))next.set(r.deviceId,r.sessionId);}
   for(const [id,p] of peers)if(next.get(id)!==p.remoteSession)remove(id,p);
   for(const [id,remoteSession] of next){
-   if(presence.get(id)!==remoteSession)attempts.delete(id);
+   if(attempts.get(id)?.session!==remoteSession)attempts.delete(id);
    const p=peers.get(id);if(p){p.last=now;continue;}
    if(deviceId.localeCompare(id)<0){const q=makePeer(id,remoteSession,true);q.chain=offer(id,q).catch(()=>{remove(id,q);onState({...state(),error:'Ses bağlantısı hazırlanamadı.'});});}
   }
@@ -59,12 +59,12 @@ function createSelfHostCall({deviceId,binding,send,check,members,onTrack,onState
   if(!m||m.type!=='p2p-v6'||m.roomId!==binding.roomId||m.epoch!==binding.epoch||m.hash!==binding.hash||typeof m.sessionId!=='string'||!/^[a-f0-9-]{36}$/.test(m.sessionId)||id===deviceId||!members().includes(id)||!['offer','answer'].includes(m.kind)||m.toSession!==sessionId)return;
   // Resolve an offer arriving before this client's next heartbeat using a fresh
   // server snapshot. The MLS ciphertext, recipient session and attempt still authenticate the SDP.
-  if(presence.get(id)!==m.sessionId){await publish('hello').catch(()=>{});if(closed||presence.get(id)!==m.sessionId)return;live();}
+  try{await publish('hello');}catch{return;}if(closed||presence.get(id)!==m.sessionId)return;live();
   const p=peers.get(id);
   if(m.to!==deviceId||m.toSession!==sessionId||typeof m.attempt!=='string'||! /^[a-f0-9-]{36}$/.test(m.attempt)||!m.sdp||typeof m.sdp.sdp!=='string'||m.sdp.sdp.length>100000)return;
   if(m.kind==='offer'&&m.sdp.type==='offer'&&deviceId.localeCompare(id)>0){
    if(p?.remoteSession===m.sessionId&&p.attempt===m.attempt)return;
-   let seen=attempts.get(id);if(!seen){seen=new Set();attempts.set(id,seen);}if(seen.has(m.attempt)||seen.size>=4096)return;seen.add(m.attempt);
+   let record=attempts.get(id);if(record?.session!==m.sessionId){record={session:m.sessionId,seen:new Set()};attempts.set(id,record);}const seen=record.seen;if(seen.has(m.attempt)||seen.size>=4096)return;seen.add(m.attempt);
    if(p)remove(id,p);
    const q=makePeer(id,m.sessionId,false);q.attempt=m.attempt;
    q.chain=(async()=>{await q.pc.setRemoteDescription(m.sdp);q.slots=q.pc.getTransceivers();if(q.slots.length!==3||q.slots[0].receiver.track.kind!=='audio'||q.slots[1].receiver.track.kind!=='video'||q.slots[2].receiver.track.kind!=='audio')throw Error('Unexpected track layout');for(const t of q.slots)t.direction='sendrecv';selfHostPreferCodec(q.slots[1]);await tracks(q);await q.pc.setLocalDescription(await q.pc.createAnswer());await gather(q.pc);if(peers.get(id)===q)await publish('answer',{to:id,toSession:q.remoteSession,attempt:q.attempt,sdp:q.pc.localDescription.toJSON()});})().catch(()=>remove(id,q));
