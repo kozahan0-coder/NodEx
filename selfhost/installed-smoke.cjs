@@ -20,26 +20,7 @@ async function cdp(p,kind){
 }
 async function consent(pid){
  if(win){
-  const script=`Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
-$root=[System.Windows.Automation.AutomationElement]::RootElement
-$deadline=(Get-Date).AddSeconds(60)
-while((Get-Date) -lt $deadline){
-  $windows=$root.FindAll([System.Windows.Automation.TreeScope]::Children,[System.Windows.Automation.Condition]::TrueCondition)
-  foreach($w in $windows){
-    if($w.Current.ProcessId -ne ${pid}){continue}
-    $condition=[System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty,'Sunucu oluştur')
-    foreach($button in $w.FindAll([System.Windows.Automation.TreeScope]::Descendants,$condition)){
-      try {
-        if(!$button.Current.IsEnabled -or $button.Current.IsOffscreen){continue}
-        $pattern=$null
-        if($button.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern,[ref]$pattern)){$pattern.Invoke();exit 0}
-      } catch {}
-    }
-  }
-  Start-Sleep -Milliseconds 300
-}
-exit 1`;
-  await exec('powershell.exe',['-NoProfile','-NonInteractive','-Command',script],{timeout:70000});checks.push('native host consent');
+  await windowsUI('consent','Sunucu oluştur','',60);checks.push('native host consent');
  }else await wait('native host consent',async()=>{const {stdout}=await exec('xdotool',['search','--onlyvisible','--name','NodEx']);const id=stdout.trim().split(/\s+/)[0];if(!id)return false;await exec('xdotool',['windowfocus','--sync',id]);await exec('xdotool',['key','Return']);return true;},60000);
 }
 function chrome(){
@@ -79,10 +60,9 @@ async function startInstalledHost(exe,hp){
   const host=launch(exe,args,true);hostPid=host.pid;
   try{
    stage='native host consent';
-   // Native Win32 consent uses the system UIAutomation client, not the
-   // Chromium renderer driver's strict control-type filter. Exact process,
-   // label, visible/enabled state and InvokePattern are still required.
-   try{await consent(host.pid);}catch(e){if(win){driverFailure={driver:'native-consent',exitCode:Number.isInteger(e?.code)?e.code:null,timedOut:e?.killed===true};await captureWindowsSnapshot();}throw e;}
+   // Use the same UTF-8 script and exact process/label lookup as the
+   // verified snapshot. Native consent may use a real Win32 button click.
+   try{await consent(host.pid);}catch(e){if(win&&!driverFailure){driverFailure={driver:'native-consent',exitCode:Number.isInteger(e?.code)?e.code:null,timedOut:e?.killed===true};await captureWindowsSnapshot();}throw e;}
    if(win)await wStep('native consent dialog closed','gone','Sunucu oluştur');
    await wait('installed local server and validated public tunnel ready',()=>{
     readHostDiagnostics();
