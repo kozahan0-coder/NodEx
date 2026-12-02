@@ -1,8 +1,30 @@
 // Reuse existing MLS room and one-use invite UI.
-let selfHostCall=null,selfHostOpening=false,selfHostGlobalPtt=false;
-function stopGlobalPtt(){selfHostGlobalPtt=false;selfHostCall?.release();void window.kozzyNative?.pttStop().catch(()=>{});}
-window.kozzyNative?.onPtt(down=>{if(!selfHostGlobalPtt||!selfHostCall)return;if(down===null){selfHostGlobalPtt=false;selfHostCall.release();selfHostControls(selfHostCall.state());}else if(down)selfHostCall.press();else selfHostCall.release();});
-async function toggleSelfHostPtt(call){await call.togglePtt();if(!call.state().ptt){stopGlobalPtt();selfHostControls(call.state());return;}if(window.kozzyNative){selfHostGlobalPtt=await window.kozzyNative.pttStart().catch(()=>false);if(selfHostCall!==call||!call.state().ptt){stopGlobalPtt();return;}selfHostControls(call.state());if(!selfHostGlobalPtt)toast('Global bas-konuş bu oturumda desteklenmiyor; pencere içinde V kullan.','error');}}
+let selfHostCall=null,selfHostOpening=false,selfHostGlobalPtt=false,selfHostPttPending=false,selfHostPttGeneration=0,selfHostPttArmed=false,selfHostMicLossNotified=false;
+function stopGlobalPtt(){
+ ++selfHostPttGeneration;const active=selfHostGlobalPtt||selfHostPttPending;
+ selfHostGlobalPtt=false;selfHostPttPending=false;selfHostPttArmed=false;
+ selfHostCall?.release();if(active)void window.kozzyNative?.pttStop().catch(()=>{});
+}
+function selfHostNativePtt(down){
+ if(!selfHostCall||(!selfHostGlobalPtt&&!selfHostPttPending))return;
+ if(down===null){selfHostGlobalPtt=false;selfHostPttPending=false;selfHostPttArmed=false;selfHostCall.release();selfHostControls(selfHostCall.state());}
+ else if(!down){selfHostPttArmed=true;selfHostCall.release();}
+ else if(selfHostGlobalPtt&&selfHostPttArmed)selfHostCall.press();
+}
+window.kozzyNative?.onPtt(selfHostNativePtt);
+async function toggleSelfHostPtt(call){
+ await call.togglePtt();
+ if(!call.state().ptt){stopGlobalPtt();selfHostControls(call.state());return;}
+ if(window.kozzyNative){
+  const generation=++selfHostPttGeneration;selfHostPttPending=true;selfHostPttArmed=false;
+  const started=await window.kozzyNative.pttStart().catch(()=>false);
+  if(generation!==selfHostPttGeneration)return;
+  selfHostPttPending=false;
+  if(selfHostCall!==call||!call.state().ptt){stopGlobalPtt();return;}
+  selfHostGlobalPtt=started;selfHostControls(call.state());
+  if(!started)toast('Global bas-konuş bu oturumda desteklenmiyor; pencere içinde V kullan.','error');
+ }
+}
 async function selfHostExternalEpoch(commit,info,roomId,currentEpoch){
  const groupId=new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode('kozzychat-v4-room:'+roomId))).subarray(0,16);
  const envelope=b64urlToBytes(commit);
@@ -46,10 +68,11 @@ async function bootstrapSelfHost(){
  const b=createButton('Davet bağlantısı oluştur',()=>openGroupInviteModal(),'primary');b.id='selfhost-invite';els.deviceSummary.after(b);
 }
 function selfHostControls(s){
+ if(s.micLost){if(selfHostGlobalPtt||selfHostPttPending)stopGlobalPtt();if(!selfHostMicLossNotified){selfHostMicLossNotified=true;toast('Mikrofon bağlantısı kesildi. Ses kapatıldı; ayarlardan aygıt seçip mikrofonu veya bas-konuşu yeniden aç.','error');}}else selfHostMicLossNotified=false;
  els.joinRoom.classList.add('hidden');els.leaveMedia.classList.remove('hidden');els.renewMedia.classList.add('hidden');
  els.mic.disabled=s.ptt;els.ptt.disabled=false;els.camera.disabled=true;els.screen.disabled=false;
  els.mic.textContent=s.micOn?'🔇 Mikrofonu kapat':'🎙 Mikrofonu aç';els.ptt.textContent=s.ptt?'Bas-konuşu kapat':'Bas-konuş (V)';els.screen.textContent=s.screen?'🖥 Paylaşımı durdur':'🖥 Ekran paylaş';
- els.mediaStatus.textContent=s.error||('Doğrudan şifreli bağlantı · '+s.connected+' bağlı / '+s.peers+' eş · '+(s.ptt?(selfHostGlobalPtt?'Global kısayol (varsayılan F8)':'V ile konuş'):'mikrofon '+(s.micOn?'açık':'kapalı'))+(s.noiseMode==='rnnoise'?' · RNNoise':s.noiseMode==='browser'?' · Tarayıcı gürültü engelleme':'')+(s.screen?(s.systemAudio?' · Ekran + sistem sesi':' · Ekran (sistem sesi yok)'):''));
+ els.mediaStatus.textContent=s.micLost?'Mikrofon bağlantısı kesildi · aygıtı seçip yeniden aç':s.error||('Doğrudan şifreli bağlantı · '+s.connected+' bağlı / '+s.peers+' eş · '+(s.ptt?(selfHostGlobalPtt?'Global kısayol (varsayılan F8)':'V ile konuş'):'mikrofon '+(s.micOn?'açık':'kapalı'))+(s.noiseMode==='rnnoise'?' · RNNoise':s.noiseMode==='browser'?' · Tarayıcı gürültü engelleme':'')+(s.screen?(s.systemAudio?' · Ekran + sistem sesi':' · Ekran (sistem sesi yok)'):''));
 }
 function stopSelfHost(){const c=selfHostCall;selfHostCall=null;c?.close();}
 async function connectSelfHost(){
@@ -80,7 +103,7 @@ async function connectSelfHost(){
      selfHostApplySpeaker(el).catch(()=>{});el.play().catch(()=>els.audioUnlock.classList.remove('hidden'));
     },onState:selfHostControls,onClose(reason){clearInterval(selfHostStatsTimer);const t=document.querySelector('#v6-quality-status');if(t)t.textContent='Görüşme sona erdi.';stopGlobalPtt();if(selfHostCall===call)selfHostCall=null;for(const t of tiles.values())t.remove();tiles.clear();updateMediaEmpty();els.joinRoom.classList.remove('hidden');els.leaveMedia.classList.add('hidden');els.mediaStatus.textContent=reason;for(const b of [els.mic,els.ptt,els.screen,els.camera])b.disabled=true;}
    });
-   selfHostCall=call;try{await call.start();startSelfHostStats();}catch(e){call.close();throw e;}
+   selfHostMicLossNotified=false;selfHostCall=call;try{await call.start();startSelfHostStats();}catch(e){call.close();throw e;}
   }});
  }finally{selfHostOpening=false;}
 }

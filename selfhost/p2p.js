@@ -2,9 +2,9 @@
 // No paid relay. Peers see IP addresses; a restrictive NAT may prevent media.
 function createSelfHostCall({deviceId,binding,send,check,members,onTrack,onState,onClose,iceServers=selfHostIceOptions().iceServers,iceTransportPolicy=selfHostIceOptions().iceTransportPolicy}){
  const sessionId=crypto.randomUUID(),peers=new Map(),presence=new Map(),attempts=new Map(),local={mic:null,screen:null,system:null},kinds=['mic','screen','system'];
- let closed=false,timer,queue=Promise.resolve(),micOn=false,ptt=false,busy=false,micPipeline=null,systemPipeline=null,signalFailures=0;
+ let closed=false,timer,queue=Promise.resolve(),micOn=false,ptt=false,busy=false,micPipeline=null,rawMic=null,micLost=false,micGeneration=0,trackQueue=Promise.resolve(),systemPipeline=null,signalFailures=0;
  const failed=()=>{if(++signalFailures>=12)close('Sinyalleşme uzun süre kesildi; yeniden katıl.');else onState({...state(),error:'Bağlantı kesildi, yeniden deneniyor…'});};
- const state=()=>({micOn,ptt,screen:!!local.screen,systemAudio:!!local.system,noiseMode:micPipeline?.mode||'off',connected:[...peers.values()].filter(p=>p.pc.connectionState==='connected').length,peers:peers.size});
+ const state=()=>({micOn,ptt,micLost,screen:!!local.screen,systemAudio:!!local.system,noiseMode:micPipeline?.mode||'off',connected:[...peers.values()].filter(p=>p.pc.connectionState==='connected').length,peers:peers.size});
  const emit=()=>onState(state());
  const live=()=>{if(closed)throw Error('Görüşme kapandı');check(binding);};
  const publish=(kind,fields={})=>{const job=queue.then(async()=>{live();const result=await send({type:'p2p-v6',kind,sessionId,roomId:binding.roomId,epoch:binding.epoch,hash:binding.hash,...fields});if(kind==='hello'&&!closed){live();observePresence(result);}return result;});queue=job.catch(()=>{});return job;};
@@ -13,7 +13,7 @@ function createSelfHostCall({deviceId,binding,send,check,members,onTrack,onState
   if(closed)return;
   try{check(binding);void send({type:'p2p-v6',kind:'bye',sessionId,roomId:binding.roomId,epoch:binding.epoch,hash:binding.hash}).catch(()=>{});}catch{}
   closed=true;clearInterval(timer);
-  micPipeline?.stop();micPipeline=null;systemPipeline?.stop();systemPipeline=null;void window.kozzyNative?.audioStop().catch(()=>{});for(const t of Object.values(local))t?.stop();for(const id of [...peers.keys()])remove(id);onClose(reason);
+  dropMic(false);systemPipeline?.stop();systemPipeline=null;void window.kozzyNative?.audioStop().catch(()=>{});for(const t of Object.values(local))t?.stop();for(const id of [...peers.keys()])remove(id);onClose(reason);
  }
  async function gather(pc){
   if(pc.iceGatheringState==='complete')return;
@@ -77,21 +77,44 @@ function createSelfHostCall({deviceId,binding,send,check,members,onTrack,onState
  async function start(){
   live();await publish('hello');if(closed)return;timer=setInterval(()=>{try{live();for(const [id,p] of peers)if(!members().includes(id)||performance.now()-p.last>20000||p.pc.connectionState!=='connected'&&performance.now()-p.created>25000||p.disconnectedAt&&performance.now()-p.disconnectedAt>8000)remove(id,p);announce();}catch{close('MLS üyeliği değişti; yeniden katıl');}},5000);emit();
  }
- async function updateTracks(){live();for(const p of peers.values()){if(p.slots.length===3)await tracks(p);}emit();}
+ async function updateTracks(){
+  const job=trackQueue.then(async()=>{live();for(const p of peers.values()){if(p.slots.length===3)await tracks(p);}emit();});
+  trackQueue=job.catch(()=>{});return job;
+ }
+ function dropMic(lost){
+  ++micGeneration;const pipeline=micPipeline,raw=rawMic,track=local.mic;
+  micPipeline=null;rawMic=null;local.mic=null;micOn=false;ptt=false;
+  if(raw){raw.onended=null;raw.enabled=false;}
+  if(track)track.enabled=false;
+  try{pipeline?.setEnabled(false);}catch{}
+  try{pipeline?.stop();}catch{}
+  try{raw?.stop();}catch{}
+  if(lost){micLost=true;emit();if(!closed)void updateTracks().catch(()=>{});}
+ }
  async function prepareMic(){
-  live();if(local.mic)return;
+  live();if(local.mic&&rawMic?.readyState==='live')return true;
+  const generation=++micGeneration;
   const audio={echoCancellation:true,noiseSuppression:true,autoGainControl:true};if(selfHostSettings.mic)audio.deviceId={exact:selfHostSettings.mic};
   const stream=await navigator.mediaDevices.getUserMedia({audio,video:false});
-  if(closed){stream.getTracks().forEach(t=>t.stop());throw Error('Görüşme kapandı');}
-  const raw=stream.getAudioTracks()[0];if(!raw)throw Error('Mikrofon bulunamadı');raw.enabled=false;
-  micPipeline=selfHostSettings.noise?await createSelfHostNoisePipeline(stream):{track:raw,mode:'browser',setEnabled:v=>{raw.enabled=!!v;},stop:()=>raw.stop()};
-  if(closed){micPipeline.stop();micPipeline=null;return;}
-  local.mic=micPipeline.track;local.mic.enabled=false;raw.onended=()=>{micPipeline?.stop();micPipeline=null;local.mic=null;micOn=false;emit();};await updateTracks();
+  const raw=stream.getAudioTracks()[0];
+  if(closed||generation!==micGeneration||!raw){stream.getTracks().forEach(t=>t.stop());return false;}
+  rawMic=raw;raw.enabled=false;
+  raw.onended=()=>{if(!closed&&rawMic===raw&&generation===micGeneration)dropMic(true);};
+  const pipeline=selfHostSettings.noise?await createSelfHostNoisePipeline(stream):{track:raw,mode:'browser',setEnabled:v=>{raw.enabled=!!v;},stop:()=>raw.stop()};
+  if(closed||generation!==micGeneration||raw.readyState!=='live'){
+   pipeline.stop();if(!closed&&generation===micGeneration)dropMic(true);return false;
+  }
+  micPipeline=pipeline;local.mic=pipeline.track;local.mic.enabled=false;micLost=false;
+  await updateTracks();return !closed&&generation===micGeneration&&rawMic===raw&&raw.readyState==='live';
  }
- function mic(value){if(closed||!local.mic)return;micOn=!!value;micPipeline?.setEnabled(micOn);local.mic.enabled=micOn;emit();}
+ function mic(value){
+  if(closed||!local.mic||!rawMic)return;
+  if(rawMic.readyState!=='live'){dropMic(true);return;}
+  micOn=!!value;micPipeline?.setEnabled(micOn);local.mic.enabled=micOn;emit();
+ }
  async function once(fn){if(busy||closed)return;busy=true;try{await fn();}finally{busy=false;}}
- function toggleMic(){return once(async()=>{if(ptt)return;if(micOn){mic(false);micPipeline?.stop();micPipeline=null;local.mic=null;await updateTracks();return;}await prepareMic();mic(true);});}
- function togglePtt(){return once(async()=>{if(!ptt)await prepareMic();ptt=!ptt;mic(false);if(!ptt){micPipeline?.stop();micPipeline=null;local.mic=null;await updateTracks();}emit();});}
+ function toggleMic(){return once(async()=>{if(ptt)return;if(micOn){dropMic(false);await updateTracks();return;}if(await prepareMic())mic(true);});}
+ function togglePtt(){return once(async()=>{if(ptt){dropMic(false);await updateTracks();return;}if(!await prepareMic())return;ptt=true;mic(false);emit();});}
  function screen(){return once(async()=>{
   live();
   if(local.screen){local.screen.onended=null;local.screen.stop();systemPipeline?.stop();systemPipeline=null;local.system?.stop();local.screen=local.system=null;return updateTracks();}
