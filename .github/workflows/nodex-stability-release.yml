@@ -1,0 +1,80 @@
+name: Publish verified NodEx 6.0.0 Stability
+on:
+  push:
+    branches: [v6-self-hosted]
+    paths: ['.github/workflows/nodex-stability-release.yml']
+permissions:
+  actions: read
+  contents: write
+concurrency:
+  group: nodex-6-stability-publication
+  cancel-in-progress: false
+jobs:
+  promote:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      ACCEPTED_RUN: '46832291425'
+      ACCEPTED_SHA: '22e8b01e5b0f27e638dcd9028f64672047605acb'
+      MERGED_SHA: '433c87434fd3e7478b83ee850c92c25a4851087e'
+      TAG: nodex-v6.0.0-stability
+    steps:
+      - name: Verify exact accepted source and all five gates
+        run: |
+          set -euo pipefail
+          test "$GH_REPO" = kozahan0-coder/KozzyChat
+          test "$(gh api "repos/$GH_REPO/git/commits/$ACCEPTED_SHA" --jq .tree.sha)" = "$(gh api "repos/$GH_REPO/git/commits/$MERGED_SHA" --jq .tree.sha)"
+          gh api "repos/$GH_REPO/pulls/1" | jq -e --arg sha "$ACCEPTED_SHA" --arg merge "$MERGED_SHA" '.merged and .head.sha==$sha and .merge_commit_sha==$merge and .base.ref=="v6-self-hosted"'
+          gh api "repos/$GH_REPO/actions/runs/$ACCEPTED_RUN" | jq -e --arg sha "$ACCEPTED_SHA" '.head_sha==$sha and .status=="completed" and .conclusion=="success"'
+          gh api "repos/$GH_REPO/actions/runs/$ACCEPTED_RUN/jobs" | jq -e '([.jobs[] | select(.conclusion=="success") | .name] | sort) == (["validation","public-invites","tunnel-probe","installers (ubuntu-24.04)","installers (windows-latest)"] | sort)'
+          gh api "repos/$GH_REPO/actions/runs/$ACCEPTED_RUN/artifacts" | jq -e '[.artifacts[] | select((.id==15581206492 or .id==15580368649) and .expired==false)] | length==2'
+      - name: Download and verify original accepted installers
+        run: |
+          set -euo pipefail
+          gh run download "$ACCEPTED_RUN" -n NodEx-6.0.0-ubuntu-24.04 -D linux
+          gh run download "$ACCEPTED_RUN" -n NodEx-6.0.0-windows-latest -D windows
+          test "$(find linux -type f | wc -l)" -eq 1
+          test "$(find windows -type f | wc -l)" -eq 1
+          mkdir release-assets
+          cp linux/kozzychat-selfhost_6.0.0_amd64.deb release-assets/NodEx-6.0.0-Ubuntu-amd64.deb
+          cp windows/NodEx-6.0.0-Windows-x64-setup.exe release-assets/NodEx-6.0.0-Windows-x64-Setup.exe
+          test "$(dpkg-deb -f release-assets/NodEx-6.0.0-Ubuntu-amd64.deb Version)" = '6.0.0'
+          cd release-assets
+          printf '%s  %s\n' b51db9cc4c279f14a8772c133b0b9b51cd97446940d28eb906dad79b1bde1306 NodEx-6.0.0-Ubuntu-amd64.deb 29655f59a3c1289506d3461807f7ad079987381320fc21bb394ecb9f971ef8e4 NodEx-6.0.0-Windows-x64-Setup.exe > SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt
+          cat > RELEASE-NOTES.md <<'NOTES'
+          # NodEx 6.0.0 Stability
+          
+          Stability update for the existing 6.0.0 application. Internal installer version remains 6.0.0. The original release and tag are preserved; this is the recommended newer release.
+          
+          - Bounded ephemeral presence instead of exhausting durable message history.
+          - Validated public HTTPS invitations and native clipboard copy.
+          - Clock-skew tolerance, stale session/epoch rejection, and safe microphone-loss/PTT reset.
+          - Both actual Windows and Ubuntu installers passed install, normal startup, native consent, public invite, clean browser MLS join, decrypted message and uninstall.
+          
+          Source: merged PR #1, 433c87434fd3e7478b83ee850c92c25a4851087e (identical source tree to accepted 22e8b01e5b0f27e638dcd9028f64672047605acb). All five gates passed: https://github.com/kozahan0-coder/KozzyChat/actions/runs/46832291425 . Installer bytes are promoted directly from that run, not rebuilt.
+          
+          Install on Windows x64 or Ubuntu 24.04 amd64. On Ubuntu: sudo apt install ./NodEx-6.0.0-Ubuntu-amd64.deb. Open NodEx, create a server and share the one-use HTTPS invite privately; guests use a browser. Host must remain online. Verify SHA256SUMS.txt before installation. Windows setup is unsigned and may trigger SmartScreen.
+          
+          Limits: temporary Quick Tunnel without SLA; direct peers may see each other's IP addresses; restrictive NAT may require separately supplied TURN. Local synthetic media/PTT and MLS tests passed, but physical devices, AMD GPU performance and separate WAN media are not validated. 60 FPS high-resolution targets were not achieved. No independent security audit.
+          NOTES
+      - name: Publish without replacing an existing release
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo 'Release already exists; refusing to replace it.'
+            exit 1
+          fi
+          if gh api "repos/$GH_REPO/git/ref/tags/$TAG" >/dev/null 2>&1; then
+            echo 'Tag already exists; refusing to replace it.'
+            exit 1
+          fi
+          gh release create "$TAG" --target "$MERGED_SHA" --draft --title "NodEx 6.0.0 Stability" --notes-file release-assets/RELEASE-NOTES.md release-assets/*
+          release_id="$(gh api "repos/$GH_REPO/releases" --paginate --jq ".[] | select(.tag_name==\"$TAG\") | .id")"
+          test -n "$release_id"
+          gh api "repos/$GH_REPO/releases/$release_id/assets" | jq -e 'length==4 and any(.[]; .name=="NodEx-6.0.0-Ubuntu-amd64.deb" and .state=="uploaded" and .digest=="sha256:b51db9cc4c279f14a8772c133b0b9b51cd97446940d28eb906dad79b1bde1306") and any(.[]; .name=="NodEx-6.0.0-Windows-x64-Setup.exe" and .state=="uploaded" and .digest=="sha256:29655f59a3c1289506d3461807f7ad079987381320fc21bb394ecb9f971ef8e4") and any(.[]; .name=="SHA256SUMS.txt" and .state=="uploaded") and any(.[]; .name=="RELEASE-NOTES.md" and .state=="uploaded")'
+          gh release edit "$TAG" --draft=false --latest
+          gh api "repos/$GH_REPO/releases/tags/$TAG" | jq -e '.draft==false and .prerelease==false and (.assets|length==4)'
+          test "$(gh api "repos/$GH_REPO/git/ref/tags/$TAG" --jq .object.sha)" = "$MERGED_SHA"
