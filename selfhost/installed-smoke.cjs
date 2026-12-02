@@ -1,0 +1,68 @@
+'use strict';
+// Runs the installed executable normally (not --verify-install). Only the
+// disposable CI processes receive a loopback CDP port for UI automation.
+const assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path'),net=require('node:net'),crypto=require('node:crypto');
+const {spawn,execFile}=require('node:child_process'),{promisify}=require('node:util');
+const exec=promisify(execFile),win=process.platform==='win32',delay=ms=>new Promise(r=>setTimeout(r,ms)),children=[],sockets=[],checks=[];
+const profile=fs.mkdtempSync(path.join(os.tmpdir(),'nodex-installed-guest-'));
+let stage='start';
+async function wait(label,fn,ms=60000){stage=label;const end=Date.now()+ms;while(Date.now()<end){try{const r=await fn();if(r){checks.push(label);return r;}}catch{}await delay(300);}throw Error(label+' timed out');}
+async function port(){return await new Promise((resolve,reject)=>{const s=net.createServer();s.once('error',reject);s.listen(0,'127.0.0.1',()=>{const n=s.address().port;s.close(()=>resolve(n));});});}
+function launch(exe,args){const p=spawn(exe,args,{stdio:'ignore',detached:!win,windowsHide:false});p.on('error',()=>{});children.push(p);return p;}
+async function cdp(p,kind){
+ const target=await wait(kind+' CDP target',async()=>{const list=await (await fetch('http://127.0.0.1:'+p+'/json/list',{signal:AbortSignal.timeout(2000)})).json();return list.find(t=>t.type==='page'&&t.webSocketDebuggerUrl&&(kind!=='host'||/^http:\/\/127\.0\.0\.1:/.test(t.url)));},120000);
+ const endpoint=new URL(target.webSocketDebuggerUrl);assert.ok(['127.0.0.1','localhost'].includes(endpoint.hostname),'CDP must remain loopback');
+ const ws=new WebSocket(endpoint);sockets.push(ws);await new Promise((resolve,reject)=>{const t=setTimeout(()=>reject(Error('CDP connection timeout')),10000);ws.addEventListener('open',()=>{clearTimeout(t);resolve();},{once:true});ws.addEventListener('error',()=>{clearTimeout(t);reject(Error('CDP connection failed'));},{once:true});});
+ let next=0;const pending=new Map();
+ ws.addEventListener('message',event=>{let m;try{m=JSON.parse(event.data);}catch{return;}if(!pending.has(m.id))return;const {resolve,reject,t}=pending.get(m.id);pending.delete(m.id);clearTimeout(t);if(m.error)reject(Error('CDP command failed'));else resolve(m.result);});
+ function send(method,params={}){return new Promise((resolve,reject)=>{const id=++next;const t=setTimeout(()=>{pending.delete(id);reject(Error('CDP command timeout'));},15000);pending.set(id,{resolve,reject,t});ws.send(JSON.stringify({id,method,params}));});}
+ return {send,eval:async expression=>{const r=await send('Runtime.evaluate',{expression,awaitPromise:true,returnByValue:true,userGesture:true});if(r.exceptionDetails)throw Error('UI evaluation failed');return r.result?.value;}};
+}
+async function consent(pid){
+ if(win){
+  const script=`Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
+$root=[System.Windows.Automation.AutomationElement]::RootElement
+$deadline=(Get-Date).AddSeconds(60)
+while((Get-Date) -lt $deadline){
+  $windows=$root.FindAll([System.Windows.Automation.TreeScope]::Children,[System.Windows.Automation.Condition]::TrueCondition)
+  foreach($w in $windows){
+    if($w.Current.ProcessId -ne ${pid}){continue}
+    $condition=New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty,'Sunucu oluştur')
+    $button=$w.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$condition)
+    if($button){$button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke();exit 0}
+  }
+  Start-Sleep -Milliseconds 300
+}
+exit 1`;
+  await exec('powershell.exe',['-NoProfile','-NonInteractive','-Command',script],{timeout:70000});checks.push('native host consent');
+ }else await wait('native host consent',async()=>{const {stdout}=await exec('xdotool',['search','--onlyvisible','--name','NodEx']);const id=stdout.trim().split(/\s+/)[0];if(!id)return false;await exec('xdotool',['windowfocus','--sync',id]);await exec('xdotool',['key','--window',id,'Return']);return true;},60000);
+}
+function chrome(){
+ const candidates=win?[path.join(process.env.ProgramFiles||'C:\\Program Files','Google','Chrome','Application','chrome.exe'),path.join(process.env['ProgramFiles(x86)']||'C:\\Program Files (x86)','Microsoft','Edge','Application','msedge.exe')]:['/usr/bin/google-chrome','/usr/bin/google-chrome-stable','/usr/bin/chromium'];
+ const binary=candidates.find(x=>fs.existsSync(x));if(!binary)throw Error('No separate installed browser');return binary;
+}
+async function run(){
+ const exe=process.argv[2];assert.ok(exe&&fs.existsSync(exe),'installed executable missing');
+ const hp=await port(),gp=await port();const host=launch(exe,['--remote-debugging-address=127.0.0.1','--remote-debugging-port='+hp]);
+ stage='native host consent';await consent(host.pid);
+ const h=await cdp(hp,'host');
+ await wait('normal host startup, verified room',()=>h.eval('!!document.querySelector("#selfhost-invite") && membershipActive() && state.verifiedCryptoEpoch===0 && state.identity.isInstanceAdmin'),150000);
+ await h.eval('document.querySelector("#selfhost-invite").click();true');
+ await wait('real installed invite form',()=>h.eval('!!els.modal.querySelector("[name=hours]")'));
+ await h.eval('els.modalSubmit.click();true');
+ await wait('real installed invite generated',()=>h.eval('!!els.modal.querySelector("[name=shareLink]")'));
+ const link=await h.eval('els.modal.querySelector("[name=shareLink]").value'),u=new URL(link);
+ assert.ok(u.protocol==='https:'&&/^[a-z0-9-]+\.trycloudflare\.com$/.test(u.hostname)&&u.hash.startsWith('#quick='),'installed host invite must use validated public HTTPS');
+ launch(chrome(),['--headless=new','--disable-gpu','--no-first-run','--no-default-browser-check','--remote-debugging-address=127.0.0.1','--remote-debugging-port='+gp,'--user-data-dir='+profile,'about:blank']);
+ const g=await cdp(gp,'guest');await g.send('Page.navigate',{url:link});
+ await wait('separate browser nickname form',()=>g.eval('!!document.querySelector("input[name=nickname]")'),90000);
+ await g.eval('document.querySelector("input[name=nickname]").value="Installed acceptance";document.querySelector("#modal-submit").click();true');
+ await wait('separate browser joins verified MLS room',()=>g.eval('window.isSecureContext && membershipActive() && state.verifiedCryptoEpoch===1'),90000);
+ await wait('host sees verified new membership',()=>h.eval('membershipActive() && state.verifiedCryptoEpoch===1'),90000);
+ const msg='installed-'+crypto.randomBytes(8).toString('hex');
+ await h.eval('els.chatInput.value='+JSON.stringify(msg)+';sendChat({preventDefault(){}})');
+ await wait('separate browser decrypts host message',()=>g.eval('els.messages.textContent.includes('+JSON.stringify(msg)+')'),60000);
+ console.log('NODEX_INSTALLED_ACCEPTANCE '+JSON.stringify({pass:true,platform:process.platform,checks,scope:'installed host normal native consent, real temporary HTTPS, separate Chrome/Edge browser, same CI runner; no physical hardware or separate WAN'}));
+}
+async function cleanup(){for(const s of sockets)try{s.close();}catch{}for(const p of children.reverse()){try{if(win)await exec('taskkill.exe',['/PID',String(p.pid),'/T','/F'],{timeout:8000});else process.kill(-p.pid,'SIGTERM');}catch{}}await delay(500);try{fs.rmSync(profile,{recursive:true,force:true});}catch{}}
+run().catch(()=>{console.error('NODEX_INSTALLED_ACCEPTANCE_FAILED '+JSON.stringify({stage,checks}));process.exitCode=1;}).finally(cleanup);

@@ -169,6 +169,7 @@ async function run(){
  if(publicTunnel){await rejectedInvite(publicTunnel.origin,'quick-reuse',inviteFragment,true);assert.equal(await js(bob,'window.isSecureContext'),true);console.log('V6_PUBLIC_BROWSER_RESULT '+JSON.stringify({pass:true,checks,scope:'real HTTPS guest through Quick Tunnel; MLS chat both directions; no cross-network media'}));return;}
  // Both explicitly consent to a direct connection. No real STUN/TURN provider.
  if(!relayMode&&!process.env.KOZZY_VIDEO_MATRIX){await js(alice,'(()=>{const now=Date.now.bind(Date);Date.now=()=>now()+60000;return true})()');await js(bob,'(()=>{const now=Date.now.bind(Date);Date.now=()=>now()-60000;return true})()');}
+ if(!relayMode&&!process.env.KOZZY_VIDEO_MATRIX)for(const w of [alice,bob])await js(w,`(()=>{const send=selfSignal;window.testSignals=[];selfSignal=async m=>{if(m.kind==='offer'||m.kind==='answer')window.testSignals.push(structuredClone(m));return send(m);};return true;})()`);
  await js(alice,'connectSelfHost()');
  await until(alice,'els.modal.open && els.modalTitle.textContent==="Sesli görüşme"','host media consent');
  await js(alice,'els.modalSubmit.click();true');
@@ -256,6 +257,24 @@ async function run(){
  await delay(soakMs);
  for(const w of [alice,bob])await until(w,'selfHostCall?.state().connected===1','60 second recovered call remains connected');
  if(!relayMode){
+  const old=await js(alice,'window.testSignals.at(-1)'),senderId=await js(alice,'state.identity.deviceId');
+  assert.ok(old&&old.sessionId,'previous authenticated signal captured');
+  await js(alice,'stopSelfHost();true');
+  await until(alice,'!selfHostCall && !selfHostGlobalPtt && window.testRawMic?.readyState==="ended"','closing call stops replacement microphone and PTT');
+  await until(bob,'selfHostCall?.state().connected===0','old session withdrawal');
+  await js(alice,'connectSelfHost()');
+  await until(alice,'els.modal.open && els.modalTitle.textContent==="Sesli görüşme"','rejoin consent');
+  await js(alice,'els.modalSubmit.click();true');
+  for(const w of [alice,bob])await until(w,'selfHostCall?.state().connected===1','new session connected with clock skew',60000);
+  const fresh=await js(alice,'window.testSignals.at(-1)');assert.ok(fresh&&fresh.sessionId!==old.sessionId,'fresh sender session');
+  const beforePeers=await js(bob,'window.testPeers.length');
+  await js(bob,'selfHostCall.receive('+JSON.stringify(old)+','+JSON.stringify(senderId)+')');
+  assert.equal(await js(bob,'window.testPeers.length'),beforePeers,'previous session cannot create a peer');
+  await until(bob,'selfHostCall?.state().connected===1','previous session signal rejected');
+  const staleEpoch={...fresh,epoch:fresh.epoch-1,attempt:crypto.randomUUID()};
+  await js(bob,'selfHostCall.receive('+JSON.stringify(staleEpoch)+','+JSON.stringify(senderId)+')');
+  assert.equal(await js(bob,'window.testPeers.length'),beforePeers,'previous epoch cannot create a peer');
+  await until(bob,'selfHostCall?.state().connected===1','previous epoch signal rejected');
   await js(alice,'selfHostOpenSettings()');
   await until(alice,'!!els.modal.querySelector("[name=relayOnly]")','TURN privacy settings form');
   await js(alice,'els.modal.querySelector("[name=turnUrl]").value="turns:relay.example:5349?transport=tcp";els.modal.querySelector("[name=turnUser]").value="fixture";els.modal.querySelector("[name=turnSecret]").value="fixture-local-only";els.modal.querySelector("[name=relayOnly]").checked=true;els.modalSubmit.click();true');
