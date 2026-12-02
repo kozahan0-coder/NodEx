@@ -21,17 +21,17 @@ jobs:
           from pathlib import Path
           root=Path('source/kozzychat-v5.0.0-beta.8')
           for file,terms in {
-            'lib/repository.js':['requireRoomMember(','readRoomEvents(','maxEvents','appendRoomEvent','roomEvents','listRoomEvents','cursor'],
+            'lib/repository.js':['setCommitCandidate(','confirmCommit(','finalizeCommit(','requireRoomMember(','readRoomEvents(','maxEvents','appendRoomEvent','roomEvents','listRoomEvents','cursor'],
             'lib/protocol.js':['MAX_CLOCK_SKEW_MS'],
             'server.js':['function createApplication','return { app','ROOM_EVENT_APPEND','ROOM_EVENT','room.events','maxEvents','express.json','MAX_CLOCK_SKEW_MS','verifyCommandSignature'],
-            'public/app.js':['function presentCopyLink','function copyText','function boot','self_update','mls.remove','removeMember','REMOVE','state.identity =','initialize().catch','new Worker','function requestAccessCode','function openDeviceInviteModal','function openGroupInviteModal','function pollEvents','function setCursor','function sendChat','function handleLaunchPayload','function requestAccessCode','function openModal','function selfSignal','function selfHostControls','function selfHostStats','function stopSelfHost'],
+            'public/app.js':['function settleProcessedCommit','function presentCopyLink','function copyText','function stopPolling','function startPolling','function eventPollLoop','function boot','self_update','mls.remove','removeMember','REMOVE','state.identity =','initialize().catch','new Worker','function requestAccessCode','function openDeviceInviteModal','function openGroupInviteModal','function pollEvents','function setCursor','function sendChat','function handleLaunchPayload','function requestAccessCode','function openModal','function selfSignal','function selfHostControls','function selfHostStats','function stopSelfHost'],
           }.items():
             lines=(root/file).read_text().splitlines()
             chosen=set()
             for term in terms:
               for i,line in enumerate(lines):
                 if term in line:
-                  chosen.update(range(max(0,i-9),min(len(lines),i+(65 if 'function open' in term else 22))))
+                  chosen.update(range(max(0,i-9),min(len(lines),i+(80 if ('function open' in term or 'Commit(' in term or 'function settle' in term) else 22))))
             print('SOURCE_FILE',file)
             for i in sorted(chosen):
               print(f'{i+1}: {lines[i]}')
