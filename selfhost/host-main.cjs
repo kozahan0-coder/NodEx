@@ -53,7 +53,7 @@ async function start(){
  const port=server.address().port,origin='http://127.0.0.1:'+port;ciMark('SERVER');
  const local=await fetch(origin+'/healthz',{redirect:'error',signal:AbortSignal.timeout(4000)});if(!local.ok||(await local.json()).selfHostInstance!==instance)throw Error('Yerel sunucu sağlık kontrolü başarısız.');ciMark('LOCAL_HEALTH');
  stage("Arkadaşlarının katılacağı HTTPS davet adresi alınıyor…");
- tunnel=await startTunnelWithRetry({binary,port,instance,signal:lifetime.signal,onDiagnostic:d=>{if(d.event==="origin-assigned")stage("Davet adresinin bu sunucuya ulaştığı doğrulanıyor…");ciRecord({tunnel:d});if(ciAcceptance)console.log('NODEX_CI_TUNNEL '+JSON.stringify(d));},onExit:()=>{if(!closing){dialog.showErrorBox('NodEx','Davet tüneli kapandı. Yeni bir sunucu oluşturmak için uygulamayı yeniden aç.');app.quit();}}},{onRetry:n=>stage('Davet bağlantısı yeniden deneniyor ('+(n+1)+'/3)…')});
+ tunnel=await startTunnelWithRetry({binary,port,instance,signal:lifetime.signal,onDiagnostic:d=>{if(d.event==="origin-assigned")stage("Davet adresinin bu sunucuya ulaştığı doğrulanıyor…");ciRecord({tunnel:d});if(ciAcceptance)console.log('NODEX_CI_TUNNEL '+JSON.stringify(d));},onExit:()=>{if(!closing){dialog.showErrorBox('NodEx','Davet tüneli kapandı. Yeni bir sunucu oluşturmak için uygulamayı yeniden aç.');app.quit();}}},{onRetry:(n,reason,ms)=>stage('Davet hizmeti bekleniyor. '+(n+1)+'. deneme '+Math.ceil(ms/1000)+' saniye sonra başlayacak.')});
  if(closing){tunnel.stop();return;}
  config.publicOrigin=tunnel.origin;ciMark('TUNNEL');
  const trusted=url=>{try{const u=new URL(url);return u.origin===origin&&u.pathname==='/'&&!u.search;}catch{return false;}};

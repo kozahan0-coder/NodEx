@@ -1,5 +1,6 @@
 'use strict';
 const {spawn}=require('node:child_process');
+const {setTimeout:delay}=require('node:timers/promises');
 const fs=require('node:fs'),path=require('node:path'),os=require('node:os');
 const {performance}=require('node:perf_hooks');
 function parseOrigin(line){
@@ -41,7 +42,10 @@ async function startTunnel({binary,port,instance,spawnChild=spawn,signal,fetcher
  child.once('exit',(code,signal)=>{
   exited=true;clearTimeout(timer);cleanup();
   if(!stopped){report('unexpected-exit',{exitCode:Number.isInteger(code)?code:null,signal:['SIGTERM','SIGKILL','SIGINT','SIGHUP'].includes(signal)?signal:null,categories:[...categories],lastProbe});
-   exitError=failure('Tünel kapandı.','CLOUDFLARED_EXIT',!categories.has('configuration')&&!categories.has('certificate'));exitError.quic=categories.has('quic-connectivity');rejectUrl(exitError);if(ready)onExit();}
+   const rateLimited=categories.has('rate-limited');
+   exitError=failure(rateLimited?'Davet hizmeti geçici olarak çok fazla istek aldı. Biraz sonra tekrar dene.':'Tünel kapandı.','CLOUDFLARED_EXIT',!categories.has('configuration')&&!categories.has('certificate'));
+   exitError.rateLimited=rateLimited;
+   exitError.quic=categories.has('quic-connectivity');rejectUrl(exitError);if(ready)onExit();}
  });
  const consume=b=>{
   buf=(buf+String(b)).slice(-8192);
@@ -79,7 +83,16 @@ async function startTunnelWithRetry(options,{attempts=3,onRetry=()=>{},maxTotalM
   if(remaining<2000)break;
   const readyTimeout=Math.min(options.readyTimeout||35000,Math.max(1000,Math.floor(remaining/2)));
   try{return await startTunnel({...options,protocol,readyTimeout,timeout:Math.min(options.timeout||65000,Math.max(1000,remaining-readyTimeout))});}
-  catch(e){options.signal?.throwIfAborted();last=e;if(e.retryable===false)break;if(e.quic)protocol='http2';if(i+1<attempts&&performance.now()+3000<deadline){onRetry(i+1,String(e.message));await new Promise(r=>setTimeout(r,Math.min(3000*(i+1),Math.max(0,deadline-performance.now()))));}}
+  catch(e){
+   options.signal?.throwIfAborted();
+   last=e;
+   if(e.retryable===false||i+1===attempts)break;
+   if(e.quic)protocol='http2';
+   const waitMs=e.rateLimited?30000*(i+1):3000*(i+1);
+   if(performance.now()+waitMs+2000>=deadline)break;
+   onRetry(i+1,String(e.message),waitMs);
+   await delay(waitMs,undefined,{signal:options.signal});
+  }
  }
  throw last||Error('Davet tüneli oluşturulamadı.');
 }

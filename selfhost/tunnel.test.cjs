@@ -11,7 +11,7 @@ test('automatic tunnel lifecycle and HTTPS readiness identity',async()=>{
 test('sanitized diagnostics distinguish pre-origin exit and health mismatch without leaking secrets',async()=>{
  const {classify}=require('./tunnel.cjs');assert.equal(classify('ERR failed to dial to edge with quic: secret https://secret.trycloudflare.com'), 'quic-connectivity');
  const instance='a'.repeat(32),events=[],child=new EventEmitter();child.stdout=new EventEmitter();child.stderr=new EventEmitter();child.kill=()=>{};
- await assert.rejects(startTunnel({binary:'/fixture/cloudflared',port:4321,instance,onDiagnostic:e=>events.push(e),spawnChild:()=>{queueMicrotask(()=>{child.stderr.emit('data','ERR failed to request quick tunnel: 429 private-token');child.emit('exit',1,null);});return child;}}),e=>e.code==='CLOUDFLARED_EXIT');
+ await assert.rejects(startTunnel({binary:'/fixture/cloudflared',port:4321,instance,onDiagnostic:e=>events.push(e),spawnChild:()=>{queueMicrotask(()=>{child.stderr.emit('data','ERR failed to request quick tunnel: 429 private-token');child.emit('exit',1,null);});return child;}}),e=>e.code==='CLOUDFLARED_EXIT'&&e.rateLimited===true);
  assert.ok(events.some(e=>e.event==='unexpected-exit'&&e.phase==='waiting-origin'&&e.exitCode===1&&e.categories.includes('rate-limited')));
  assert.ok(!JSON.stringify(events).includes('private-token'));
  const second=new EventEmitter();second.stdout=new EventEmitter();second.stderr=new EventEmitter();second.kill=()=>second.emit('exit',0,null);
