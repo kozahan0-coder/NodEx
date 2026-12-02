@@ -135,7 +135,7 @@ async function run(){
    const actual=await js(alice,"window.testPeers.find(p=>p.connectionState==='connected').getTransceivers()[1].sender.getParameters().encodings[0]");
    assert.equal(actual.maxFramerate,60);assert.equal(actual.scaleResolutionDownBy,1);
    assert.equal(actual.maxBitrate,await js(alice,'KozzyVideoPolicy.profile(selfHostSettings.profile).bitrate'));
-   await until(bob,"selfHostCall.stats().then(a=>a.flatMap(s=>Array.from(s.values()).filter(r=>r.type==='inbound-rtp'&&r.kind==='video').map(r=>r.framesDecoded||0)).reduce((a,b)=>a+b,0)>"+(before+5)),'RC4 actual '+name+' video received',45000);
+   await until(bob,"selfHostCall.stats().then(a=>a.flatMap(s=>Array.from(s.values()).filter(r=>r.type==='inbound-rtp'&&r.kind==='video').map(r=>r.framesDecoded||0)).reduce((a,b)=>a+b,0))>"+(before+5),'RC4 actual '+name+' video received',45000);
    await delay(12000);
    const measured=await js(bob,"selfHostCall.stats().then(a=>a.flatMap(s=>Array.from(s.values()).filter(r=>r.type==='inbound-rtp'&&r.kind==='video').map(r=>({width:r.frameWidth,height:r.frameHeight,fps:r.framesPerSecond||0,frames:r.framesDecoded||0,bytes:r.bytesReceived||0}))).filter(r=>r.frames>0))");
    const sender=await js(alice,'selfHostCall.stats().then(selfHostReport)');
