@@ -1,4 +1,4 @@
-name: KozzyChat V6 RC3 self-hosted
+name: KozzyChat V6 RC4 self-hosted
 on:
   push:
     branches: [v6-self-hosted]
@@ -28,7 +28,7 @@ jobs:
       - name: Assemble V6 with existing MLS
         run: |
           python selfhost/prepare.py
-          node --test selfhost/tunnel.test.cjs selfhost/external-epoch.test.cjs selfhost/epoch-replay.test.cjs selfhost/join-cursor.test.cjs selfhost/network-policy.test.cjs
+          node --test selfhost/tunnel.test.cjs selfhost/external-epoch.test.cjs selfhost/epoch-replay.test.cjs selfhost/join-cursor.test.cjs selfhost/network-policy.test.cjs selfhost/video-policy.test.cjs
           node --check source/kozzychat-v5.0.0-beta.8/public/app.js
           node --check source/kozzychat-v5.0.0-beta.8/server.js
           node --check selfhost/host-main.cjs
@@ -92,6 +92,10 @@ jobs:
         run: |
           set -euo pipefail
           timeout 375s xvfb-run -a "$GITHUB_WORKSPACE/source/kozzychat-v5.0.0-beta.8/desktop/node_modules/.bin/electron" "$GITHUB_WORKSPACE/selfhost/browser-smoke.cjs" 2>&1 | tee v6-browser.log
+      - name: RC4 high-resolution synthetic WebRTC profile matrix
+        run: |
+          set -euo pipefail
+          KOZZY_VIDEO_MATRIX=1 timeout 300s xvfb-run -a "$GITHUB_WORKSPACE/source/kozzychat-v5.0.0-beta.8/desktop/node_modules/.bin/electron" "$GITHUB_WORKSPACE/selfhost/browser-smoke.cjs" 2>&1 | tee v6-video-matrix.log
       - name: Four-participant MLS mesh and sustained audio
         id: mesh4
         run: |
@@ -129,6 +133,7 @@ jobs:
             v6-browser.log
             v6-public-browser.log
             v6-mesh4.log
+            v6-video-matrix.log
             v6-relay.log
           if-no-files-found: warn
   installers:
@@ -229,7 +234,7 @@ jobs:
             dpkg-deb --info ../desktop-dist/*.deb
             pkg=$(find ../desktop-dist -maxdepth 1 -name '*.deb' -print -quit)
             test -n "$pkg"
-            test "$(dpkg-deb -f "$pkg" Version)" = '6.0.0~rc.3'
+            test "$(dpkg-deb -f "$pkg" Version)" = '6.0.0~rc.4'
           else
             test -f ../desktop-dist/KozzyChat-win32-x64/resources/host-runtime/cloudflared.exe
             test -f ../desktop-dist/KozzyChat-win32-x64/resources/host-runtime/kozzy-ptt.exe
@@ -245,7 +250,7 @@ jobs:
           stat -c '%a %U:%G %n' /usr/bin/kozzychat-selfhost /opt/kozzychat-selfhost/KozzyChat /opt/kozzychat-selfhost/chrome-sandbox /opt/kozzychat-selfhost/resources/host-runtime/kozzy-ptt
           test -x /usr/bin/kozzychat-selfhost || { echo 'Launcher not executable'; exit 1; }
           test -x /opt/kozzychat-selfhost/resources/host-runtime/kozzy-ptt || { echo 'PTT helper not executable'; exit 1; }
-          test "$(dpkg-query -W -f='${Version}' kozzychat-selfhost)" = '6.0.0~rc.3'
+          test "$(dpkg-query -W -f='${Version}' kozzychat-selfhost)" = '6.0.0~rc.4'
           timeout 45s xvfb-run -a /usr/bin/kozzychat-selfhost --verify-install | tee "$RUNNER_TEMP/kozzy-install.log"
           grep -q KOZZY_INSTALL_OK "$RUNNER_TEMP/kozzy-install.log"
           sudo apt-get purge -y kozzychat-selfhost
@@ -259,7 +264,7 @@ jobs:
         run: |
           $setup = Get-ChildItem -Filter '*-setup.exe' | Select-Object -First 1
           if (-not $setup) { throw 'Installer missing' }
-          $dest = Join-Path $env:RUNNER_TEMP 'KozzyChat-RC3-install-test'
+          $dest = Join-Path $env:RUNNER_TEMP 'KozzyChat-RC4-install-test'
           $p = Start-Process -FilePath $setup.FullName -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',('/DIR="' + $dest + '"')) -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "Install failed: $($p.ExitCode)" }
           try {
@@ -277,7 +282,7 @@ jobs:
           if (Test-Path (Join-Path $dest 'KozzyChat.exe')) { throw 'Executable left after uninstall' }
       - uses: actions/upload-artifact@v4
         with:
-          name: KozzyChat-V6-RC3-SelfHosted-${{ matrix.os }}
+          name: KozzyChat-V6-RC4-SelfHosted-${{ matrix.os }}
           path: |
             source/kozzychat-v5.0.0-beta.8/desktop-dist/*.deb
             source/kozzychat-v5.0.0-beta.8/desktop-dist/*-setup.exe

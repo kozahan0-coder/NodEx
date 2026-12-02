@@ -88,7 +88,7 @@ function createSelfHostCall({deviceId,binding,send,check,members,onTrack,onState
   live();
   if(local.screen){local.screen.onended=null;local.screen.stop();systemPipeline?.stop();systemPipeline=null;local.system?.stop();local.screen=local.system=null;return updateTracks();}
   const q=selfHostVideoProfile();
-  const stream=await navigator.mediaDevices.getDisplayMedia({video:{width:{ideal:q.width},height:{ideal:q.height},frameRate:{ideal:q.fps,max:q.fps}},audio:true});
+  const stream=await navigator.mediaDevices.getDisplayMedia({video:KozzyVideoPolicy.constraints(selfHostSettings.profile),audio:true});
   if(closed){stream.getTracks().forEach(t=>t.stop());return;}
   local.screen=stream.getVideoTracks()[0];local.system=stream.getAudioTracks()[0]||null;
   if(!local.screen){stream.getTracks().forEach(t=>t.stop());throw Error('Ekran seçilmedi');}

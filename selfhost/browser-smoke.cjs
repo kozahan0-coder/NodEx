@@ -120,6 +120,32 @@ async function run(){
  await js(bob,'els.modalSubmit.click();true');
  for(const w of [alice,bob])await until(w,'selfHostCall?.state().connected===1','actual local WebRTC connection',60000);
  if(relayMode){for(const w of [alice,bob])await until(w,"selfHostCall.stats().then(selfHostReport).then(r=>r.length===1&&r[0].route==='relay/relay')",'forced TURN relay pair',30000);}
+ if(process.env.KOZZY_VIDEO_MATRIX==='1'){
+  const profiles=[['qhd',2560,1440],['ultrawide',3440,1440],['uhd',3840,2160]],results=[];
+  for(const [name,width,height] of profiles){
+   // Real WebRTC RTP from a synthetic source; record achieved rather than assume target.
+   await js(alice,`(()=>{selfHostSettings.profile=${JSON.stringify(name)};selfHostSettings.uploadMbps=0;navigator.mediaDevices.getDisplayMedia=async options=>{
+    const c=document.createElement('canvas');c.width=${width};c.height=${height};const ctx=c.getContext('2d');let n=0;
+    window.rc4CaptureOptions=options;const draw=()=>{ctx.fillStyle='#182433';ctx.fillRect(0,0,c.width,c.height);ctx.fillStyle='#9fc9f5';ctx.fillRect((n++*17)%c.width,40,300,180);ctx.font='36px sans-serif';ctx.fillText('KozzyChat RC4 '+n,40,280);};draw();
+    const timer=setInterval(draw,16),stream=c.captureStream(60),track=stream.getVideoTracks()[0],stop=track.stop.bind(track);track.stop=()=>{clearInterval(timer);stop();};return stream;
+   };return true;})()`);
+   const before=await js(bob,"selfHostCall.stats().then(a=>a.flatMap(s=>Array.from(s.values()).filter(r=>r.type==='inbound-rtp'&&r.kind==='video').map(r=>r.framesDecoded||0)).reduce((a,b)=>a+b,0))");
+   await js(alice,'selfHostCall.screen()');
+   assert.deepEqual(await js(alice,'window.rc4CaptureOptions.video'),{width:{ideal:width},height:{ideal:height},frameRate:{ideal:60,max:60}});
+   const actual=await js(alice,"window.testPeers.find(p=>p.connectionState==='connected').getTransceivers()[1].sender.getParameters().encodings[0]");
+   assert.equal(actual.maxFramerate,60);assert.equal(actual.scaleResolutionDownBy,1);
+   assert.equal(actual.maxBitrate,await js(alice,'KozzyVideoPolicy.profile(selfHostSettings.profile).bitrate'));
+   await until(bob,"selfHostCall.stats().then(a=>a.flatMap(s=>Array.from(s.values()).filter(r=>r.type==='inbound-rtp'&&r.kind==='video').map(r=>r.framesDecoded||0)).reduce((a,b)=>a+b,0)>"+(before+5)),'RC4 actual '+name+' video received',45000);
+   await delay(12000);
+   const measured=await js(bob,"selfHostCall.stats().then(a=>a.flatMap(s=>Array.from(s.values()).filter(r=>r.type==='inbound-rtp'&&r.kind==='video').map(r=>({width:r.frameWidth,height:r.frameHeight,fps:r.framesPerSecond||0,frames:r.framesDecoded||0,bytes:r.bytesReceived||0}))).filter(r=>r.frames>0))");
+   const sender=await js(alice,'selfHostCall.stats().then(selfHostReport)');
+   const targetReached=measured.some(r=>r.width===width&&r.height===height&&r.fps>=55);
+   const result={profile:name,target:{width,height,fps:60},measured,sender,targetReached};
+   results.push(result);console.log('V6_RC4_VIDEO_PROFILE '+JSON.stringify(result));
+   await js(alice,'selfHostCall.screen()');await until(alice,'!selfHostCall.state().screen','RC4 '+name+' share stopped');
+  }
+  console.log('V6_RC4_VIDEO_MATRIX '+JSON.stringify({pass:true,results,scope:'synthetic local RTP/profile functional test; targetReached is measured separately; no physical GPU or WAN'}));return;
+ }
  await js(alice,'selfHostCall.toggleMic()');
  await until(alice,'selfHostCall?.state().micOn===true','synthetic microphone active');
  await until(alice,'selfHostCall?.state().noiseMode==="rnnoise"','bundled RNNoise active',15000);

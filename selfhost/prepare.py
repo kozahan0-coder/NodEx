@@ -17,7 +17,7 @@ def edit(path, pairs):
   s=s.replace(a,b)
  p.write_text(s,encoding='utf8')
 edit('server.js',[
- ("const APP_VERSION = '5.0.0-beta.8';","const APP_VERSION = '6.0.0-rc.3';"),
+ ("const APP_VERSION = '5.0.0-beta.8';","const APP_VERSION = '6.0.0-rc.4';"),
  ("connectSrc: [\"'self'\", livekitConnectSource(config)],","connectSrc: [\"'self'\"],"),
  ("camera=(self), microphone=(self)","camera=(), microphone=(self), speaker-selection=(self)"),
  ("res.json({ ok: true, version: APP_VERSION })","res.json({ ok: true, version: APP_VERSION, selfHostInstance:config.selfHostInstance })"),
@@ -52,11 +52,11 @@ edit('public/app.js',[
  (oldlink,newlink),
 ])
 app=root/'public/app.js'
-s=app.read_text(encoding='utf8')+'\n'+Path('selfhost/linux-audio.js').read_text(encoding='utf8')+'\n'+Path('selfhost/noise.js').read_text(encoding='utf8')+'\n'+Path('selfhost/network-policy.js').read_text(encoding='utf8')+'\n'+Path('selfhost/quality.js').read_text(encoding='utf8')+'\n'+Path('selfhost/p2p.js').read_text(encoding='utf8')+'\n'+Path('selfhost/join-cursor.js').read_text(encoding='utf8')+'\n'+Path('selfhost/epoch-replay.js').read_text(encoding='utf8')+'\n'+Path('selfhost/external-epoch.js').read_text(encoding='utf8')+'\n'+Path('selfhost/overlay.js').read_text(encoding='utf8')
+s=app.read_text(encoding='utf8')+'\n'+Path('selfhost/linux-audio.js').read_text(encoding='utf8')+'\n'+Path('selfhost/noise.js').read_text(encoding='utf8')+'\n'+Path('selfhost/network-policy.js').read_text(encoding='utf8')+'\n'+Path('selfhost/video-policy.js').read_text(encoding='utf8')+'\n'+Path('selfhost/quality.js').read_text(encoding='utf8')+'\n'+Path('selfhost/p2p.js').read_text(encoding='utf8')+'\n'+Path('selfhost/join-cursor.js').read_text(encoding='utf8')+'\n'+Path('selfhost/epoch-replay.js').read_text(encoding='utf8')+'\n'+Path('selfhost/external-epoch.js').read_text(encoding='utf8')+'\n'+Path('selfhost/overlay.js').read_text(encoding='utf8')
 app.write_text(s,encoding='utf8')
 desktop=root/'desktop'
 shutil.copyfile('selfhost/system-audio-worklet.js',root/'public/vendor/v6-system-audio.js')
 for f in ('host-main.cjs','tunnel.cjs','native-preload.cjs','native-media.cjs'):shutil.copyfile(Path('selfhost')/f,desktop/f)
-pkg=desktop/'package.json';data=json.loads(pkg.read_text());data.update(name='kozzychat-selfhost',productName='KozzyChat Self-Hosted',version='6.0.0-rc.3',main='host-main.cjs');pkg.write_text(json.dumps(data,indent=2))
+pkg=desktop/'package.json';data=json.loads(pkg.read_text());data.update(name='kozzychat-selfhost',productName='KozzyChat Self-Hosted',version='6.0.0-rc.4',main='host-main.cjs');pkg.write_text(json.dumps(data,indent=2))
 shutil.copyfile('selfhost/build-deb.sh',desktop/'build-deb.sh')
-p=desktop/'windows-installer.iss';s=p.read_text().replace('AppId=KozzyChat.Desktop','AppId=KozzyChat.SelfHosted').replace('AppName=KozzyChat\n','AppName=KozzyChat Self-Hosted\n').replace('AppVersion=5.0.0-beta.8','AppVersion=6.0.0-rc.3').replace('Programs\\KozzyChat','Programs\\KozzyChat-SelfHosted').replace('DefaultGroupName=KozzyChat','DefaultGroupName=KozzyChat Self-Hosted').replace('kozzychat-5.0.0-beta.8-win-x64-setup','kozzychat-selfhost-6.0.0-rc.3-win-x64-setup');p.write_text(s)
+p=desktop/'windows-installer.iss';s=p.read_text().replace('AppId=KozzyChat.Desktop','AppId=KozzyChat.SelfHosted').replace('AppName=KozzyChat\n','AppName=KozzyChat Self-Hosted\n').replace('AppVersion=5.0.0-beta.8','AppVersion=6.0.0-rc.4').replace('Programs\\KozzyChat','Programs\\KozzyChat-SelfHosted').replace('DefaultGroupName=KozzyChat','DefaultGroupName=KozzyChat Self-Hosted').replace('kozzychat-5.0.0-beta.8-win-x64-setup','kozzychat-selfhost-6.0.0-rc.4-win-x64-setup');p.write_text(s)
