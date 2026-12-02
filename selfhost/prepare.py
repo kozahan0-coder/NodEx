@@ -21,7 +21,7 @@ edit('server.js',[
  ("  const roomWaiters = new Map();","  const nodexPresence=require('./lib/nodex-presence.cjs').createPresence();\n  const roomWaiters = new Map();"),
  ("        const afterSequence = Number(body.afterSequence || 0);","        if(body.presence!==undefined){\n          if(!config.selfHostInstance)throw new AuthorizationError('Presence unavailable');\n          const x=body.presence;if(!x||typeof x!=='object'||!Number.isSafeInteger(x.epoch)||typeof x.hash!=='string'||x.hash.length>128)throw new Error('Invalid presence');\n          return nodexPresence.authorized(repository,{roomId,deviceId:command.deviceId,epoch:x.epoch,hash:x.hash,sessionId:x.sessionId,op:x.op});\n        }\n        const afterSequence = Number(body.afterSequence || 0);"),
  ("  return { app, repository, config, logger, close: () => {","  return { app, repository, config, logger, nodexPresence, close: () => {"),
- ("const APP_VERSION = '5.0.0-beta.8';","const APP_VERSION = '6.0.0';"),
+ ("const APP_VERSION = '5.0.0-beta.8';","const APP_VERSION = '6.0.1';"),
  ("connectSrc: [\"'self'\", livekitConnectSource(config)],","connectSrc: [\"'self'\"],"),
  ("camera=(self), microphone=(self)","camera=(), microphone=(self), speaker-selection=(self)"),
  ("res.json({ ok: true, version: APP_VERSION })","res.json({ ok: true, version: APP_VERSION, selfHostInstance:config.selfHostInstance })"),
@@ -102,9 +102,9 @@ app.write_text(s,encoding='utf8')
 desktop=root/'desktop'
 shutil.copyfile('selfhost/system-audio-worklet.js',root/'public/vendor/v6-system-audio.js')
 for f in ('host-main.cjs','tunnel.cjs','native-preload.cjs','native-media.cjs','invite-clipboard.cjs'):shutil.copyfile(Path('selfhost')/f,desktop/f)
-pkg=desktop/'package.json';data=json.loads(pkg.read_text());data.update(name='kozzychat-selfhost',productName='NodEx',version='6.0.0',main='host-main.cjs');pkg.write_text(json.dumps(data,indent=2))
+pkg=desktop/'package.json';data=json.loads(pkg.read_text());data.update(name='kozzychat-selfhost',productName='NodEx',version='6.0.1',main='host-main.cjs');pkg.write_text(json.dumps(data,indent=2))
 shutil.copyfile('selfhost/build-deb.sh',desktop/'build-deb.sh')
-p=desktop/'windows-installer.iss';s=p.read_text().replace('AppId=KozzyChat.Desktop','AppId=KozzyChat.SelfHosted').replace('AppName=KozzyChat\n','AppName=NodEx\n').replace('AppVersion=5.0.0-beta.8','AppVersion=6.0.0').replace('Programs\\KozzyChat','Programs\\KozzyChat-SelfHosted').replace('DefaultGroupName=KozzyChat','DefaultGroupName=NodEx').replace('kozzychat-5.0.0-beta.8-win-x64-setup','NodEx-6.0.0-Windows-x64-setup');p.write_text(s)
+p=desktop/'windows-installer.iss';s=p.read_text().replace('AppId=KozzyChat.Desktop','AppId=KozzyChat.SelfHosted').replace('AppName=KozzyChat\n','AppName=NodEx\n').replace('AppVersion=5.0.0-beta.8','AppVersion=6.0.1').replace('Programs\\KozzyChat','Programs\\KozzyChat-SelfHosted').replace('DefaultGroupName=KozzyChat','DefaultGroupName=NodEx').replace('kozzychat-5.0.0-beta.8-win-x64-setup','NodEx-6.0.1-Windows-x64-setup');p.write_text(s)
 
 # Brand only human-visible HTML and installer labels. Keep protocol, AppId, executable and storage identifiers stable.
 import re

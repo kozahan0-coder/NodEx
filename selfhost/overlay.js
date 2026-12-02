@@ -57,13 +57,18 @@ async function bootstrapSelfHost(){
  if(!state.capabilities.selfHosted)return;selfHostSettingsUi();if(!state.identity.isInstanceAdmin)return;
  if(!state.groups.length){
   const groupId=await rpc('id.random',{prefix:'grp'});await rpc('label.set',{id:groupId,name:'Arkadaşlar'});
-  await api(ACTION.GROUP_CREATE,{groupId});await refreshGroups();await selectGroup(groupId);
-  const roomId=await rpc('id.random',{prefix:'room'});await rpc('label.set',{id:roomId,name:'Genel'});
-  const m=await rpc('mls.createRoom',{roomId});
-  await api(ACTION.ROOM_CREATE,{roomId,groupId,kind:'voice',visibility:'open',epoch:Number(m.epoch),groupInfo:m.groupInfoBytes,groupInfoHash:await hashGroupInfo(m.groupInfoBytes)});
-  await refreshRooms();await selectRoom(roomId);
- }else if(!state.selectedRoom){
-  await selectGroup(state.groups[0].id);if(state.rooms.length)await selectRoom(state.rooms[0].id);
+  await api(ACTION.GROUP_CREATE,{groupId});await refreshGroups();
+ }
+ if(!state.selectedRoom){
+  const groupId=state.groups[0].id;
+  await selectGroup(groupId);
+  if(!state.rooms.length){
+   const roomId=await rpc('id.random',{prefix:'room'});await rpc('label.set',{id:roomId,name:'Genel'});
+   const m=await rpc('mls.createRoom',{roomId});
+   await api(ACTION.ROOM_CREATE,{roomId,groupId,kind:'voice',visibility:'open',epoch:Number(m.epoch),groupInfo:m.groupInfoBytes,groupInfoHash:await hashGroupInfo(m.groupInfoBytes)});
+   await refreshRooms();
+  }
+  await selectRoom(state.rooms[0].id);
  }
  const b=createButton('Davet bağlantısı oluştur',()=>openGroupInviteModal(),'primary');b.id='selfhost-invite';els.adminButton.after(b);
 }

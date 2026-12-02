@@ -55,7 +55,7 @@ chmod 755 "$stage/DEBIAN/postinst" "$stage/DEBIAN/prerm"
 size=$(du -sk "$stage" | cut -f1)
 cat > "$stage/DEBIAN/control" <<CONTROL
 Package: kozzychat-selfhost
-Version: 6.0.0
+Version: 6.0.1
 Architecture: amd64
 Maintainer: NodEx
 Section: net
@@ -64,4 +64,4 @@ Installed-Size: $size
 Depends: libgtk-3-0t64 | libgtk-3-0, libnss3, libasound2t64 | libasound2, libgbm1, libx11-xcb1, libxkbcommon0, libdrm2, apparmor, pulseaudio-utils, libx11-6, python3, python3-dbus, python3-gi, xdg-desktop-portal
 Description: Self-hosted encrypted chat and WebRTC media
 CONTROL
-dpkg-deb --root-owner-group --build "$stage" "$dist/kozzychat-selfhost_6.0.0_amd64.deb"
+dpkg-deb --root-owner-group --build "$stage" "$dist/kozzychat-selfhost_6.0.1_amd64.deb"

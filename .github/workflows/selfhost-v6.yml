@@ -1,4 +1,4 @@
-name: NodEx 6.0.0 Final
+name: NodEx 6.0.1 Final
 on:
   push:
     branches: [v6-self-hosted, fix/nodex-6-stability]
@@ -28,7 +28,7 @@ jobs:
       - name: Assemble V6 with existing MLS
         run: |
           python selfhost/prepare.py
-          node --test selfhost/tunnel.test.cjs selfhost/external-epoch.test.cjs selfhost/epoch-replay.test.cjs selfhost/join-cursor.test.cjs selfhost/network-policy.test.cjs selfhost/video-policy.test.cjs selfhost/video-fixture.test.cjs selfhost/invite-link.test.cjs selfhost/invite-clipboard.test.cjs selfhost/presence.test.cjs selfhost/removal-confirm.test.cjs
+          node --test selfhost/call-controls.test.cjs selfhost/tunnel.test.cjs selfhost/external-epoch.test.cjs selfhost/epoch-replay.test.cjs selfhost/join-cursor.test.cjs selfhost/network-policy.test.cjs selfhost/video-policy.test.cjs selfhost/video-fixture.test.cjs selfhost/invite-link.test.cjs selfhost/invite-clipboard.test.cjs selfhost/presence.test.cjs selfhost/removal-confirm.test.cjs
           node --check source/kozzychat-v5.0.0-beta.8/public/app.js
           node --check source/kozzychat-v5.0.0-beta.8/server.js
           node --check selfhost/browser-smoke.cjs
@@ -279,7 +279,7 @@ jobs:
             dpkg-deb --info ../desktop-dist/*.deb
             pkg=$(find ../desktop-dist -maxdepth 1 -name '*.deb' -print -quit)
             test -n "$pkg"
-            test "$(dpkg-deb -f "$pkg" Version)" = '6.0.0'
+            test "$(dpkg-deb -f "$pkg" Version)" = '6.0.1'
           else
             test -f ../desktop-dist/KozzyChat-win32-x64/resources/host-runtime/cloudflared.exe
             test -f ../desktop-dist/KozzyChat-win32-x64/resources/host-runtime/kozzy-ptt.exe
@@ -295,7 +295,7 @@ jobs:
           stat -c '%a %U:%G %n' /usr/bin/kozzychat-selfhost /opt/kozzychat-selfhost/KozzyChat /opt/kozzychat-selfhost/chrome-sandbox /opt/kozzychat-selfhost/resources/host-runtime/kozzy-ptt
           test -x /usr/bin/kozzychat-selfhost || { echo 'Launcher not executable'; exit 1; }
           test -x /opt/kozzychat-selfhost/resources/host-runtime/kozzy-ptt || { echo 'PTT helper not executable'; exit 1; }
-          test "$(dpkg-query -W -f='${Version}' kozzychat-selfhost)" = '6.0.0'
+          test "$(dpkg-query -W -f='${Version}' kozzychat-selfhost)" = '6.0.1'
           grep -Fx 'Name=NodEx' /usr/share/applications/io.kozzychat.SelfHosted.desktop
           timeout 45s xvfb-run -a /usr/bin/kozzychat-selfhost --verify-install | tee "$RUNNER_TEMP/kozzy-install.log"
           grep -q KOZZY_INSTALL_OK "$RUNNER_TEMP/kozzy-install.log"
@@ -331,7 +331,7 @@ jobs:
           if (Test-Path (Join-Path $dest 'KozzyChat.exe')) { throw 'Executable left after uninstall' }
       - uses: actions/upload-artifact@v4
         with:
-          name: NodEx-6.0.0-${{ matrix.os }}
+          name: NodEx-6.0.1-${{ matrix.os }}
           path: |
             source/kozzychat-v5.0.0-beta.8/desktop-dist/*.deb
             source/kozzychat-v5.0.0-beta.8/desktop-dist/*-setup.exe
@@ -356,7 +356,7 @@ jobs:
 
   publish-nodex:
     needs: [validation, installers, tunnel-probe, public-invites]
-    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/v6-self-hosted' && startsWith(github.event.head_commit.message, 'NodEx 6.0.0 release:') }}
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/v6-self-hosted' && startsWith(github.event.head_commit.message, 'NodEx 6.0.1 release:') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -367,11 +367,11 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          name: NodEx-6.0.0-ubuntu-24.04
+          name: NodEx-6.0.1-ubuntu-24.04
           path: release-linux
       - uses: actions/download-artifact@v4
         with:
-          name: NodEx-6.0.0-windows-latest
+          name: NodEx-6.0.1-windows-latest
           path: release-windows
       - name: Stage exactly the verified installer binaries
         run: |
@@ -381,18 +381,18 @@ jobs:
           mapfile -t exes < <(find release-windows -type f -iname '*-setup.exe')
           test "${#debs[@]}" -eq 1
           test "${#exes[@]}" -eq 1
-          test "$(dpkg-deb -f "${debs[0]}" Version)" = '6.0.0'
-          cp -- "${debs[0]}" release-assets/NodEx-6.0.0-Ubuntu-amd64.deb
-          cp -- "${exes[0]}" release-assets/NodEx-6.0.0-Windows-x64-Setup.exe
+          test "$(dpkg-deb -f "${debs[0]}" Version)" = '6.0.1'
+          cp -- "${debs[0]}" release-assets/NodEx-6.0.1-Ubuntu-amd64.deb
+          cp -- "${exes[0]}" release-assets/NodEx-6.0.1-Windows-x64-Setup.exe
           (cd release-assets && sha256sum *.deb *.exe > SHA256SUMS.txt && sha256sum -c SHA256SUMS.txt)
-          cp selfhost/RELEASE-6.0.md release-assets/RELEASE-NOTES.md
-      - name: Publish NodEx 6.0.0 to GitHub Releases
+          cp selfhost/RELEASE-6.0.1.md release-assets/RELEASE-NOTES.md
+      - name: Publish NodEx 6.0.1 to GitHub Releases
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          tag=nodex-v6.0.0
+          tag=nodex-v6.0.1
           # Never replace an existing release or reuse a pre-existing tag.
           if gh release view "$tag" --json tagName >/dev/null 2>&1; then
             echo 'Release already exists; refusing to overwrite.'
@@ -403,7 +403,7 @@ jobs:
             exit 1
           fi
           # Create as draft so a partial asset upload does not expose an incomplete release.
-          gh release create "$tag" --target "$GITHUB_SHA" --draft --title "NodEx 6.0.0" --notes-file selfhost/RELEASE-6.0.md release-assets/*
-          gh release view "$tag" --json assets --jq '[.assets[].name] | sort | join(",")' | grep -Fx 'NodEx-6.0.0-Ubuntu-amd64.deb,NodEx-6.0.0-Windows-x64-Setup.exe,RELEASE-NOTES.md,SHA256SUMS.txt'
+          gh release create "$tag" --target "$GITHUB_SHA" --draft --title "NodEx 6.0.1" --notes-file selfhost/RELEASE-6.0.1.md release-assets/*
+          gh release view "$tag" --json assets --jq '[.assets[].name] | sort | join(",")' | grep -Fx 'NodEx-6.0.1-Ubuntu-amd64.deb,NodEx-6.0.1-Windows-x64-Setup.exe,RELEASE-NOTES.md,SHA256SUMS.txt'
           gh release edit "$tag" --draft=false --latest
           gh release view "$tag" --json url,isDraft,tagName,assets

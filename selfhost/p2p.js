@@ -2,7 +2,7 @@
 // No paid relay. Peers see IP addresses; a restrictive NAT may prevent media.
 function createSelfHostCall({deviceId,binding,send,check,members,onTrack,onState,onClose,iceServers=selfHostIceOptions().iceServers,iceTransportPolicy=selfHostIceOptions().iceTransportPolicy}){
  const sessionId=crypto.randomUUID(),peers=new Map(),presence=new Map(),attempts=new Map(),local={mic:null,screen:null,system:null},kinds=['mic','screen','system'];
- let closed=false,timer,queue=Promise.resolve(),micOn=false,ptt=false,busy=false,micPipeline=null,rawMic=null,micLost=false,micGeneration=0,trackQueue=Promise.resolve(),systemPipeline=null,signalFailures=0;
+ let closed=false,timer,queue=Promise.resolve(),micOn=false,ptt=false,micPipeline=null,rawMic=null,micLost=false,micGeneration=0,trackQueue=Promise.resolve(),systemPipeline=null,signalFailures=0;
  const failed=()=>{if(++signalFailures>=12)close('Sinyalleşme uzun süre kesildi; yeniden katıl.');else onState({...state(),error:'Bağlantı kesildi, yeniden deneniyor…'});};
  const state=()=>({micOn,ptt,micLost,screen:!!local.screen,systemAudio:!!local.system,noiseMode:micPipeline?.mode||'off',connected:[...peers.values()].filter(p=>p.pc.connectionState==='connected').length,peers:peers.size});
  const emit=()=>onState(state());
@@ -112,10 +112,15 @@ function createSelfHostCall({deviceId,binding,send,check,members,onTrack,onState
   if(rawMic.readyState!=='live'){dropMic(true);return;}
   micOn=!!value;micPipeline?.setEnabled(micOn);local.mic.enabled=micOn;emit();
  }
- async function once(fn){if(busy||closed)return;busy=true;try{await fn();}finally{busy=false;}}
- function toggleMic(){return once(async()=>{if(ptt)return;if(micOn){dropMic(false);await updateTracks();return;}if(await prepareMic())mic(true);});}
- function togglePtt(){return once(async()=>{if(ptt){dropMic(false);await updateTracks();return;}if(!await prepareMic())return;ptt=true;mic(false);emit();});}
- function screen(){return once(async()=>{
+ const pendingControls=new Set();
+ async function once(control,fn){
+  if(closed||pendingControls.has(control))return;
+  pendingControls.add(control);
+  try{await fn();}finally{pendingControls.delete(control);}
+ }
+ function toggleMic(){return once('mic',async()=>{if(ptt)return;if(micOn){dropMic(false);await updateTracks();return;}if(await prepareMic())mic(true);});}
+ function togglePtt(){return once('mic',async()=>{if(ptt){dropMic(false);await updateTracks();return;}if(!await prepareMic())return;ptt=true;mic(false);emit();});}
+ function screen(){return once('screen',async()=>{
   live();
   if(local.screen){local.screen.onended=null;local.screen.stop();systemPipeline?.stop();systemPipeline=null;local.system?.stop();local.screen=local.system=null;return updateTracks();}
   const q=selfHostVideoProfile();
