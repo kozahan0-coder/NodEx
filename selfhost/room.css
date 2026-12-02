@@ -1,0 +1,28 @@
+.room-switch, #hold-to-talk { display: none }
+#camera-toggle, .controls .media-settings, #media-metrics, #screen-metrics, #ptt-status { display: none }
+#v6-quality-status:empty { display:none }
+#v6-quality-status { color:var(--muted); font-size:.82rem; overflow-wrap:anywhere }
+.message-body { overflow-wrap:anywhere }
+@media (pointer:coarse) {
+  #hold-to-talk:not([hidden]) { display:inline-block; touch-action:none; user-select:none }
+}
+@media (max-width:680px) {
+  .layout:has(#room-view:not(.hidden)) .workspace { order:-1 }
+  .layout,.workspace,#room-view,.top-actions,.room-columns,.chat-panel,.chat-form { min-width:0 }
+  .topbar { position:static; display:flex; flex-wrap:wrap; justify-content:space-between }
+  .top-actions { flex-wrap:wrap }
+  .room-header { padding:.8rem 1rem; gap:.5rem }
+  .room-header h1 { font-size:1.5rem }
+  .room-switch { display:flex; gap:.3rem; margin:.6rem 0; padding:.25rem; background:var(--panel); border-radius:.75rem }
+  .room-switch button { flex:1; background:transparent; color:var(--muted); box-shadow:none; border-color:transparent }
+  .room-switch button[aria-pressed="true"] { color:white; background:#343450 }
+  #room-view[data-pane="chat"] :is(.media-grid,.controls), #room-view[data-pane="call"] .room-columns { display:none }
+  .room-columns { margin-top:.5rem }
+  .chat-panel { grid-template-rows:auto minmax(8rem,clamp(8rem,40dvh,25rem)) auto }
+  .chat-form { grid-template-columns:minmax(0,1fr) auto; align-items:center }
+  .chat-form input { min-width:0; font-size:16px }
+  .controls .control-row button,.chat-form button,.room-switch button { min-height:44px }
+  .media-status { line-height:1.5 }
+}
+#chat-send-status:empty { display:none }
+#chat-send-status { color:var(--muted); padding:.2rem 0 }

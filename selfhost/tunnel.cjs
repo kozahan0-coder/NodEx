@@ -23,7 +23,7 @@ function classify(line){
 }
 function failure(message,code,retryable=true){const err=Error(message);err.code=code;err.retryable=retryable;return err;}
 function safeNotify(fn,event){try{fn(Object.freeze(event));}catch{}}
-async function startTunnel({binary,port,instance,spawnChild=spawn,fetcher=globalThis.fetch,onExit=()=>{},onDiagnostic=()=>{},timeout=65000,readyTimeout=35000,protocol='auto'}){
+async function startTunnel({binary,port,instance,spawnChild=spawn,signal,fetcher=globalThis.fetch,onExit=()=>{},onDiagnostic=()=>{},timeout=65000,readyTimeout=35000,protocol='auto'}){
  if(!Number.isInteger(port)||port<1||port>65535||! /^[a-f0-9]{32}$/.test(instance)||!['auto','http2'].includes(protocol))throw failure('Invalid host parameters','PARAMETERS',false);
  const home=fs.mkdtempSync(path.join(os.tmpdir(),'kozzy-tunnel-'));
  const env={...process.env,HOME:home,USERPROFILE:home,XDG_CONFIG_HOME:home};for(const k of Object.keys(env))if(k.startsWith('TUNNEL_'))delete env[k];
@@ -31,7 +31,7 @@ async function startTunnel({binary,port,instance,spawnChild=spawn,fetcher=global
  const categories=new Set();
  const report=(event,fields={})=>safeNotify(onDiagnostic,{event,phase,protocol,elapsedMs:Math.round(performance.now()-started),...fields});
  const cleanup=()=>{try{fs.rmSync(home,{recursive:true,force:true});}catch{}};
- try{child=spawnChild(binary,['tunnel','--no-autoupdate',...(protocol==='http2'?['--protocol','http2']:[]),'--url','http://127.0.0.1:'+port],{cwd:home,env,stdio:['ignore','pipe','pipe'],windowsHide:true,shell:false});}
+ try{child=spawnChild(binary,['tunnel','--no-autoupdate',...(protocol==='http2'?['--protocol','http2']:[]),'--url','http://127.0.0.1:'+port],{signal,cwd:home,env,stdio:['ignore','pipe','pipe'],windowsHide:true,shell:false});}
  catch{cleanup();report('spawn-failed');throw failure('Cloudflared başlatılamadı.','SPAWN',false);}
  const urlPromise=new Promise((r,j)=>{resolveUrl=r;rejectUrl=j;});
  phase='waiting-origin';report('spawned');
@@ -74,11 +74,12 @@ async function startTunnel({binary,port,instance,spawnChild=spawn,fetcher=global
 async function startTunnelWithRetry(options,{attempts=3,onRetry=()=>{},maxTotalMs=220000}={}){
  const deadline=performance.now()+maxTotalMs;let last,protocol=options.protocol||'auto';
  for(let i=0;i<attempts&&performance.now()<deadline;i++){
+  options.signal?.throwIfAborted();
   const remaining=deadline-performance.now();
   if(remaining<2000)break;
   const readyTimeout=Math.min(options.readyTimeout||35000,Math.max(1000,Math.floor(remaining/2)));
   try{return await startTunnel({...options,protocol,readyTimeout,timeout:Math.min(options.timeout||65000,Math.max(1000,remaining-readyTimeout))});}
-  catch(e){last=e;if(e.retryable===false)break;if(e.quic)protocol='http2';if(i+1<attempts&&performance.now()+3000<deadline){onRetry(i+1,String(e.message));await new Promise(r=>setTimeout(r,Math.min(3000*(i+1),Math.max(0,deadline-performance.now()))));}}
+  catch(e){options.signal?.throwIfAborted();last=e;if(e.retryable===false)break;if(e.quic)protocol='http2';if(i+1<attempts&&performance.now()+3000<deadline){onRetry(i+1,String(e.message));await new Promise(r=>setTimeout(r,Math.min(3000*(i+1),Math.max(0,deadline-performance.now()))));}}
  }
  throw last||Error('Davet tüneli oluşturulamadı.');
 }

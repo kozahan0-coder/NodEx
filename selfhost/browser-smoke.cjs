@@ -189,9 +189,22 @@ async function run(){
   assert.throws(()=>fastPresence.authorized(service.repository,{roomId,deviceId:removedId,epoch:binding.epoch,hash:binding.hash,sessionId:sessionIds[3],op:'hello'}));
   console.log('V6_MESH4_RESULT '+JSON.stringify({pass:true,checks,soakMs,mainRssBefore:before,mainRssAfter:process.memoryUsage().rss,scope:'four local Electron renderers, synthetic microphone; no real hardware or WAN'}));return;
  }
+ // Exercise the shipped narrow layout before collecting delivery observations.
+ const previousSize=bob.getContentSize();
+ bob.setContentSize(390,844);
+ await until(bob,"matchMedia('(max-width:680px)').matches && document.querySelector('.room-switch').getBoundingClientRect().width>0",'mobile room navigation');
+ await js(bob,"document.querySelector('[data-show-pane=chat]').click();true");
+ assert.ok(await js(bob,"els.chatForm.getBoundingClientRect().width>0 && els.mediaGrid.getBoundingClientRect().height===0 && document.documentElement.scrollWidth<=innerWidth"));
+ await js(bob,"document.querySelector('[data-show-pane=call]').click();true");
+ assert.ok(await js(bob,"els.chatForm.getBoundingClientRect().width===0 && document.querySelector('.controls').getBoundingClientRect().height>0"));
+ await js(bob,"document.querySelector('[data-show-pane=chat]').click();true");
+ bob.setContentSize(...previousSize);
+ assert.ok(await js(bob,"!performance.getEntriesByType('resource').some(r=>r.name.includes('livekit-client'))"));
+ const deliveryStarted=performance.now();
  const message='v6-browser-'+crypto.randomBytes(8).toString('hex');
  await js(alice,'els.chatInput.value='+JSON.stringify(message)+';sendChat({preventDefault(){}})');
  await until(bob,'els.messages.textContent.includes('+JSON.stringify(message)+')','encrypted chat decrypted');
+ console.log('NODEX_CHAT_OBSERVED '+JSON.stringify({publicHttps:!!publicTunnel,elapsedMs:Math.round(performance.now()-deliveryStarted),pollIntervalMs:250}));
  const reply='v6-reply-'+crypto.randomBytes(8).toString('hex');
  await js(bob,'els.chatInput.value='+JSON.stringify(reply)+';sendChat({preventDefault(){}})');
  await until(alice,'els.messages.textContent.includes('+JSON.stringify(reply)+')','guest encrypted reply decrypted');

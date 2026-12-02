@@ -73,11 +73,12 @@ async function bootstrapSelfHost(){
  const b=createButton('Davet bağlantısı oluştur',()=>openGroupInviteModal(),'primary');b.id='selfhost-invite';els.adminButton.after(b);
 }
 function selfHostControls(s){
+ document.getElementById('hold-to-talk').hidden=!s.ptt;
  if(s.micLost){if(selfHostGlobalPtt||selfHostPttPending)stopGlobalPtt();if(!selfHostMicLossNotified){selfHostMicLossNotified=true;toast('Mikrofon bağlantısı kesildi. Ses kapatıldı; ayarlardan aygıt seçip mikrofonu veya bas-konuşu yeniden aç.','error');}}else selfHostMicLossNotified=false;
  els.joinRoom.classList.add('hidden');els.leaveMedia.classList.remove('hidden');els.renewMedia.classList.add('hidden');
  els.mic.disabled=s.ptt;els.ptt.disabled=false;els.camera.disabled=true;els.screen.disabled=false;
  els.mic.textContent=s.micOn?'🔇 Mikrofonu kapat':'🎙 Mikrofonu aç';els.ptt.textContent=s.ptt?'Bas-konuşu kapat':'Bas-konuş (V)';els.screen.textContent=s.screen?'🖥 Paylaşımı durdur':'🖥 Ekran paylaş';
- els.mediaStatus.textContent=s.micLost?'Mikrofon bağlantısı kesildi · aygıtı seçip yeniden aç':s.error||('Doğrudan şifreli bağlantı · '+s.connected+' bağlı / '+s.peers+' eş · '+(s.ptt?(selfHostGlobalPtt?'Global kısayol (varsayılan F8)':'V ile konuş'):'mikrofon '+(s.micOn?'açık':'kapalı'))+(s.noiseMode==='rnnoise'?' · RNNoise':s.noiseMode==='browser'?' · Tarayıcı gürültü engelleme':'')+(s.screen?(s.systemAudio?' · Ekran + sistem sesi':' · Ekran (sistem sesi yok)'):''));
+ els.mediaStatus.textContent=s.micLost?'Mikrofon bağlantısı kesildi · aygıtı seçip yeniden aç':s.error||('Doğrudan şifreli bağlantı · '+s.connected+' bağlı / '+s.peers+' eş · '+(s.ptt?(selfHostGlobalPtt?'Global kısayol (varsayılan F8)':(matchMedia('(pointer:coarse)').matches?'Basılı tutarak konuş':'V ile konuş')):'mikrofon '+(s.micOn?'açık':'kapalı'))+(s.noiseMode==='rnnoise'?' · RNNoise':s.noiseMode==='browser'?' · Tarayıcı gürültü engelleme':'')+(s.screen?(s.systemAudio?' · Ekran + sistem sesi':' · Ekran (sistem sesi yok)'):''));
 }
 function stopSelfHost(){const c=selfHostCall;selfHostCall=null;c?.close();}
 async function connectSelfHost(){
@@ -106,15 +107,15 @@ async function connectSelfHost(){
      const label=document.createElement('strong');label.textContent=shortId(id)+' · '+kind;
      const el=document.createElement(kind==='screen'?'video':'audio');el.autoplay=true;el.playsInline=true;el.controls=true;el.srcObject=new MediaStream([track]);tile.append(label,el);tiles.set(key,tile);els.mediaGrid.append(tile);updateMediaEmpty();
      selfHostApplySpeaker(el).catch(()=>{});el.play().catch(()=>els.audioUnlock.classList.remove('hidden'));
-    },onState:selfHostControls,onClose(reason){clearInterval(selfHostStatsTimer);const t=document.querySelector('#v6-quality-status');if(t)t.textContent='Görüşme sona erdi.';stopGlobalPtt();if(selfHostCall===call)selfHostCall=null;for(const t of tiles.values())t.remove();tiles.clear();updateMediaEmpty();els.joinRoom.classList.remove('hidden');els.leaveMedia.classList.add('hidden');els.mediaStatus.textContent=reason;for(const b of [els.mic,els.ptt,els.screen,els.camera])b.disabled=true;}
+    },onState:selfHostControls,onClose(reason){document.getElementById('hold-to-talk').hidden=true;setRoomPane('chat');clearInterval(selfHostStatsTimer);const t=document.querySelector('#v6-quality-status');if(t)t.textContent='Görüşme sona erdi.';stopGlobalPtt();if(selfHostCall===call)selfHostCall=null;for(const t of tiles.values())t.remove();tiles.clear();updateMediaEmpty();els.joinRoom.classList.remove('hidden');els.leaveMedia.classList.add('hidden');els.mediaStatus.textContent=reason;for(const b of [els.mic,els.ptt,els.screen,els.camera])b.disabled=true;}
    });
-   selfHostMicLossNotified=false;selfHostCall=call;try{await call.start();startSelfHostStats();}catch(e){call.close();throw e;}
+   setRoomPane('call');selfHostMicLossNotified=false;selfHostCall=call;try{await call.start();startSelfHostStats();}catch(e){call.close();throw e;}
   }});
  }finally{selfHostOpening=false;}
 }
 let selfHostStatsTimer=null,selfHostStatsBusy=false;
 function startSelfHostStats(){clearInterval(selfHostStatsTimer);selfHostStatsTimer=setInterval(async()=>{const call=selfHostCall;if(!call||selfHostStatsBusy)return;selfHostStatsBusy=true;try{const r=selfHostReport(await call.stats());if(selfHostCall!==call)return;const t=document.querySelector('#v6-quality-status');if(t)t.textContent=r.length?r.map((v,i)=>'Eş '+(i+1)+': '+v.route+' · '+(v.rttMs??'—')+' ms'+(v.outWidth?' · Gönderim '+v.outWidth+'×'+v.outHeight+' '+v.outFps+' FPS ('+v.limit+', '+v.codec+', '+(v.encoder||'bilinmiyor')+', '+(v.powerEfficientEncoder===true?'güç verimli':v.powerEfficientEncoder===false?'güç verimli değil':'verimlilik bilinmiyor')+(v.availableMbps!=null?', '+v.availableMbps+' Mbps ağ tahmini':'')+(v.encodeMs!=null?', '+v.encodeMs+' ms/kare':'')+')':'')+(v.inWidth?' · Alım '+v.inWidth+'×'+v.inHeight+' '+v.inFps+' FPS':'')).join(' | '):'Medya bağlantısı bekleniyor. CGNAT/NAT nedeniyle doğrudan bağlantı kurulamayabilir.';}catch{}finally{selfHostStatsBusy=false;}},3000);}
-function selfHostSettingsUi(){if(document.querySelector('#v6-media-settings'))return;const b=createButton('Ses / görüntü ayarları',()=>selfHostOpenSettings().catch(e=>toast(e.message,'error')));b.id='v6-media-settings';els.mediaStatus.after(b);const t=document.createElement('p');t.id='v6-quality-status';t.textContent='Görüşme başlamadı.';b.after(t);}
+function selfHostSettingsUi(){if(document.querySelector('#v6-media-settings'))return;const b=createButton('Ses / görüntü ayarları',()=>selfHostOpenSettings().catch(e=>toast(e.message,'error')));b.id='v6-media-settings';els.mediaStatus.after(b);const t=document.createElement('p');t.id='v6-quality-status';t.textContent='';b.after(t);}
 function bindSelfHost(){
  const route=(el,fn)=>el.addEventListener('click',e=>{if(!state.capabilities?.selfHosted)return;e.stopImmediatePropagation();if(selfHostCall)Promise.resolve(fn(selfHostCall)).catch(err=>toast(err.message,'error'));},true);
  route(els.mic,c=>c.toggleMic());route(els.ptt,toggleSelfHostPtt);route(els.screen,c=>c.screen());route(els.leaveMedia,c=>c.close());route(els.camera,()=>{});route(els.renewMedia,()=>{});route(els.audioUnlock,()=>{for(const e of els.mediaGrid.querySelectorAll('audio,video'))e.play().catch(()=>{});els.audioUnlock.classList.add('hidden');});

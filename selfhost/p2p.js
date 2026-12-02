@@ -22,7 +22,7 @@ function createSelfHostCall({deviceId,binding,send,check,members,onTrack,onState
  }
  function makePeer(id,remoteSession,initiator){
   if(peers.size>=3)throw Error('En fazla dört katılımcı desteklenir.');
-  const pc=new RTCPeerConnection({iceServers,iceTransportPolicy,bundlePolicy:'max-bundle'}),p={pc,remoteSession,last:performance.now(),created:performance.now(),slots:[],chain:Promise.resolve(),attempt:crypto.randomUUID(),disconnectedAt:0};
+  const pc=new RTCPeerConnection({iceServers,iceTransportPolicy,bundlePolicy:'max-bundle',iceCandidatePoolSize:1}),p={pc,remoteSession,last:performance.now(),created:performance.now(),slots:[],chain:Promise.resolve(),attempt:crypto.randomUUID(),disconnectedAt:0};
   peers.set(id,p);
   pc.onconnectionstatechange=()=>{if(closed)return;if(['failed','closed'].includes(pc.connectionState)){remove(id,p);onState({...state(),error:'Doğrudan bağlantı kesildi; yeniden deneniyor.'});}else {p.disconnectedAt=pc.connectionState==='disconnected'?(p.disconnectedAt||performance.now()):0;emit();}};
   pc.ontrack=e=>{if(!closed&&peers.get(id)===p){const index=pc.getTransceivers().indexOf(e.transceiver);if(index>=0&&index<3)onTrack(id,e.track,kinds[index]);}};
@@ -94,7 +94,7 @@ function createSelfHostCall({deviceId,binding,send,check,members,onTrack,onState
  async function prepareMic(){
   live();if(local.mic&&rawMic?.readyState==='live')return true;
   const generation=++micGeneration;
-  const audio={echoCancellation:true,noiseSuppression:true,autoGainControl:true};if(selfHostSettings.mic)audio.deviceId={exact:selfHostSettings.mic};
+  const audio={latency:{ideal:0.02},channelCount:{ideal:1},echoCancellation:true,noiseSuppression:true,autoGainControl:true};if(selfHostSettings.mic)audio.deviceId={exact:selfHostSettings.mic};
   const stream=await navigator.mediaDevices.getUserMedia({audio,video:false});
   const raw=stream.getAudioTracks()[0];
   if(closed||generation!==micGeneration||!raw){stream.getTracks().forEach(t=>t.stop());return false;}

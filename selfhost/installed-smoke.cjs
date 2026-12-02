@@ -67,7 +67,7 @@ async function startInstalledHost(exe,hp){
    await wait('installed local server and validated public tunnel ready',()=>{
     readHostDiagnostics();
     if(hostMarks.has('FAILED'))throw Object.assign(Error('installed host startup failed'),{code:'HOST_STARTUP_FAILED'});
-    return hostMarks.has('CONSENT')&&hostMarks.has('LOCAL_HEALTH')&&hostMarks.has('TUNNEL')&&hostMarks.has('LOADED');
+    return hostMarks.has('STARTUP_VISIBLE')&&hostMarks.has('CONSENT')&&hostMarks.has('LOCAL_HEALTH')&&hostMarks.has('TUNNEL')&&hostMarks.has('LOADED');
    },245000);
    return host;
   }catch(error){

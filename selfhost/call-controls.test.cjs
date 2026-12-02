@@ -57,3 +57,33 @@ test('host resumes after group creation and reuses its default room on reload', 
   assert.equal(state.selectedRoom?.id, 'default-room');
   assert.equal(storedRooms.length, 1);
 });
+
+test('slow chat append has immediate feedback, suppresses duplicate submits and preserves the next draft', async()=>{
+ const pending=Promise.withResolvers();
+ const room={id:'general',cryptoState:'ACTIVE',currentEpoch:2};
+ const input={value:'Birinci mesaj'}, status={textContent:''}, posted=[], shown=[];
+ const ctx=renderer('send-chat.js',{
+  crypto, els:{chatInput:input}, state:{selectedRoom:room,roomStatus:{room},identity:{displayName:'Ada'}},
+  document:{getElementById:()=>status}, membershipActive:()=>true, verifyRoomCryptoState:async()=>true,
+  ACTION:{ROOM_EVENT_APPEND:'append'}, hashPayload:async()=>'hash',
+  rpc:async action=>action==='mls.createMessage'?{messageBytes:'encrypted'}:'event',
+  api:async(_action,body)=>{posted.push(body);await pending.promise;},
+  appendChat:message=>shown.push(message)
+ });
+ const submit={preventDefault(){}};
+ const first=ctx.sendChat(submit);
+ assert.equal(status.textContent,'Gönderiliyor…');
+ await ctx.sendChat(submit);
+ input.value='Sıradaki mesaj';
+ pending.resolve();
+ await first;
+ assert.equal(posted.length,1);
+ assert.equal(shown[0].text,'Birinci mesaj');
+ assert.equal(input.value,'Sıradaki mesaj');
+ assert.equal(status.textContent,'');
+ ctx.api=async()=>{throw Error('offline');};
+ await assert.rejects(ctx.sendChat(submit),/offline/);
+ assert.equal(input.value,'Sıradaki mesaj');
+ assert.equal(shown.length,1);
+ assert.equal(status.textContent,'');
+});
