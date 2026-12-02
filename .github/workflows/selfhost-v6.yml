@@ -1,4 +1,4 @@
-name: KozzyChat V6 RC4 self-hosted
+name: KozzyChat V6.0 Final self-hosted
 on:
   push:
     branches: [v6-self-hosted]
@@ -8,7 +8,7 @@ on:
       extended_soak:
         description: Run a two-hour four-participant synthetic soak
         type: boolean
-        default: true
+        default: false
 permissions:
   contents: read
 concurrency:
@@ -103,7 +103,9 @@ jobs:
           set -euo pipefail
           soak=60000
           limit=420
-          if [[ "${{ github.event_name }}" == push || "${{ inputs.extended_soak }}" == true ]]; then soak=7200000; limit=7560; fi
+          # RC4 completed the full two-hour soak with the identical media engine.
+          # Metadata-only final promotion runs a short regression; the full soak remains selectable.
+          if [[ "${{ inputs.extended_soak }}" == true ]]; then soak=7200000; limit=7560; fi
           KOZZY_MESH4=1 KOZZY_SOAK_MS="$soak" timeout "${limit}s" xvfb-run -a "$GITHUB_WORKSPACE/source/kozzychat-v5.0.0-beta.8/desktop/node_modules/.bin/electron" "$GITHUB_WORKSPACE/selfhost/browser-smoke.cjs" 2>&1 | tee v6-mesh4.log
       - name: MLS source diagnostics for failed disposable mesh test
         if: ${{ !cancelled() && steps.mesh4.outcome == 'failure' }}
@@ -235,7 +237,7 @@ jobs:
             dpkg-deb --info ../desktop-dist/*.deb
             pkg=$(find ../desktop-dist -maxdepth 1 -name '*.deb' -print -quit)
             test -n "$pkg"
-            test "$(dpkg-deb -f "$pkg" Version)" = '6.0.0~rc.4'
+            test "$(dpkg-deb -f "$pkg" Version)" = '6.0.0'
           else
             test -f ../desktop-dist/KozzyChat-win32-x64/resources/host-runtime/cloudflared.exe
             test -f ../desktop-dist/KozzyChat-win32-x64/resources/host-runtime/kozzy-ptt.exe
@@ -251,7 +253,7 @@ jobs:
           stat -c '%a %U:%G %n' /usr/bin/kozzychat-selfhost /opt/kozzychat-selfhost/KozzyChat /opt/kozzychat-selfhost/chrome-sandbox /opt/kozzychat-selfhost/resources/host-runtime/kozzy-ptt
           test -x /usr/bin/kozzychat-selfhost || { echo 'Launcher not executable'; exit 1; }
           test -x /opt/kozzychat-selfhost/resources/host-runtime/kozzy-ptt || { echo 'PTT helper not executable'; exit 1; }
-          test "$(dpkg-query -W -f='${Version}' kozzychat-selfhost)" = '6.0.0~rc.4'
+          test "$(dpkg-query -W -f='${Version}' kozzychat-selfhost)" = '6.0.0'
           timeout 45s xvfb-run -a /usr/bin/kozzychat-selfhost --verify-install | tee "$RUNNER_TEMP/kozzy-install.log"
           grep -q KOZZY_INSTALL_OK "$RUNNER_TEMP/kozzy-install.log"
           sudo apt-get purge -y kozzychat-selfhost
@@ -265,7 +267,7 @@ jobs:
         run: |
           $setup = Get-ChildItem -Filter '*-setup.exe' | Select-Object -First 1
           if (-not $setup) { throw 'Installer missing' }
-          $dest = Join-Path $env:RUNNER_TEMP 'KozzyChat-RC4-install-test'
+          $dest = Join-Path $env:RUNNER_TEMP 'KozzyChat-V6-Final-install-test'
           $p = Start-Process -FilePath $setup.FullName -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',('/DIR="' + $dest + '"')) -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "Install failed: $($p.ExitCode)" }
           try {
@@ -283,7 +285,7 @@ jobs:
           if (Test-Path (Join-Path $dest 'KozzyChat.exe')) { throw 'Executable left after uninstall' }
       - uses: actions/upload-artifact@v4
         with:
-          name: KozzyChat-V6-RC4-SelfHosted-${{ matrix.os }}
+          name: KozzyChat-V6.0-Final-SelfHosted-${{ matrix.os }}
           path: |
             source/kozzychat-v5.0.0-beta.8/desktop-dist/*.deb
             source/kozzychat-v5.0.0-beta.8/desktop-dist/*-setup.exe
