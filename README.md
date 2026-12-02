@@ -4,23 +4,23 @@
 
 NodEx, Windows ve Ubuntu üzerinde çalışan, tarayıcıdan misafir katılımını destekleyen self-hosted mesajlaşma, sesli görüşme ve ekran paylaşımı uygulamasıdır.
 
-[![Son sürüm](https://img.shields.io/badge/Release-6.0.0%20Stability-2563eb)](https://github.com/kozahan0-coder/NodEx/releases/latest)
+[![Son sürüm](https://img.shields.io/badge/Release-6.0.1-2563eb)](https://github.com/kozahan0-coder/NodEx/releases/latest)
 
 ## İndir / Download
 
 | Platform | Kurulum dosyası |
 | --- | --- |
-| Windows x64 | [Windows Setup (.exe)](https://github.com/kozahan0-coder/NodEx/releases/download/nodex-v6.0.0-stability/NodEx-6.0.0-Windows-x64-Setup.exe) |
-| Ubuntu 24.04 amd64 | [Ubuntu Package (.deb)](https://github.com/kozahan0-coder/NodEx/releases/download/nodex-v6.0.0-stability/NodEx-6.0.0-Ubuntu-amd64.deb) |
+| Windows x64 | [Windows Setup (.exe)](https://github.com/kozahan0-coder/NodEx/releases/download/nodex-v6.0.1/NodEx-6.0.1-Windows-x64-Setup.exe) |
+| Ubuntu 24.04 amd64 | [Ubuntu Package (.deb)](https://github.com/kozahan0-coder/NodEx/releases/download/nodex-v6.0.1/NodEx-6.0.1-Ubuntu-amd64.deb) |
 
-[Son sürüm ve yayın notları](https://github.com/kozahan0-coder/NodEx/releases/latest) · [SHA-256 doğrulama dosyası](https://github.com/kozahan0-coder/NodEx/releases/download/nodex-v6.0.0-stability/SHA256SUMS.txt)
+[Son sürüm ve yayın notları](https://github.com/kozahan0-coder/NodEx/releases/latest) · [SHA-256 doğrulama dosyası](https://github.com/kozahan0-coder/NodEx/releases/download/nodex-v6.0.1/SHA256SUMS.txt)
 
 ### Başlangıç
 
 Windows'ta kurulum dosyasını çalıştır. Ubuntu'da indirdiğin dosyanın bulunduğu klasörde:
 
 ```bash
-sudo apt install ./NodEx-6.0.0-Ubuntu-amd64.deb
+sudo apt install ./NodEx-6.0.1-Ubuntu-amd64.deb
 ```
 
 1. NodEx'i aç ve **Sunucu oluştur** seçeneğini onayla.
@@ -38,11 +38,11 @@ Sunucuyu oluşturan kişinin uygulaması açık kalmalıdır.
 - RNNoise gürültü azaltma, bas-konuş ve yeniden bağlantı.
 - Temel kullanım için ücretli sunucu veya hesap gerektirmeyen yerel sunucu modeli.
 
-## Stability doğrulaması
+## 6.0.1 doğrulaması
 
 Windows ve Ubuntu için gerçek paket kurulumu, normal açılış, sunucu oluşturma, davet kopyalama, ayrı tarayıcıda misafir katılımı, mesaj teslimi ve kaldırma kontrolleri başarılıdır.
 
-[Kabul testleri](https://github.com/kozahan0-coder/NodEx/actions/runs/46832291425) · [Yayın doğrulaması](https://github.com/kozahan0-coder/NodEx/actions/runs/46838002923)
+[6.0.1 kabul testleri ve yayın kaydı](https://github.com/kozahan0-coder/NodEx/actions/runs/46857502973)
 
 ## Bilinen sınırlar
 
