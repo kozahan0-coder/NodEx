@@ -16,7 +16,11 @@ def edit(path, pairs):
   assert s.count(a)==1,(path,a,s.count(a))
   s=s.replace(a,b)
  p.write_text(s,encoding='utf8')
+shutil.copyfile('selfhost/presence.cjs',root/'lib/nodex-presence.cjs')
 edit('server.js',[
+ ("  const roomWaiters = new Map();","  const nodexPresence=require('./lib/nodex-presence.cjs').createPresence();\n  const roomWaiters = new Map();"),
+ ("        const afterSequence = Number(body.afterSequence || 0);","        if(body.presence!==undefined){\n          if(!config.selfHostInstance)throw new AuthorizationError('Presence unavailable');\n          const x=body.presence;if(!x||typeof x!=='object'||!Number.isSafeInteger(x.epoch)||typeof x.hash!=='string'||x.hash.length>128)throw new Error('Invalid presence');\n          return nodexPresence.authorized(repository,{roomId,deviceId:command.deviceId,epoch:x.epoch,hash:x.hash,sessionId:x.sessionId,op:x.op});\n        }\n        const afterSequence = Number(body.afterSequence || 0);"),
+ ("  return { app, repository, config, logger, close: () => {","  return { app, repository, config, logger, nodexPresence, close: () => {"),
  ("const APP_VERSION = '5.0.0-beta.8';","const APP_VERSION = '6.0.0';"),
  ("connectSrc: [\"'self'\", livekitConnectSource(config)],","connectSrc: [\"'self'\"],"),
  ("camera=(self), microphone=(self)","camera=(), microphone=(self), speaker-selection=(self)"),

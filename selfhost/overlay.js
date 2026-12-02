@@ -21,6 +21,8 @@ function selfBinding(){
 function sameSelfBinding(b){if(JSON.stringify(selfBinding())!==JSON.stringify(b))throw Error('MLS üyeliği değişti.');}
 async function selfSignal(message){
  const b=selfBinding();if(message.roomId!==b.roomId||message.epoch!==b.epoch||message.hash!==b.hash)throw Error('Eski medya sinyali');
+ // Presence is a short-lived signed-command hint, not an MLS event. SDP remains encrypted and authenticated by MLS.
+ if(message.kind==='hello'||message.kind==='bye')return api(ACTION.ROOM_EVENT_READ,{roomId:b.roomId,presence:{op:message.kind,sessionId:message.sessionId,epoch:b.epoch,hash:b.hash}});
  const eventId=await rpc('id.random',{prefix:'evt'});
  const encrypted=await rpc('mls.createMessage',{roomId:b.roomId,plaintext:JSON.stringify(message),eventId,epoch:b.epoch});
  await api(ACTION.ROOM_EVENT_APPEND,{eventId,roomId:b.roomId,kind:'mls.application',epoch:b.epoch,payload:encrypted.messageBytes,payloadHash:await hashPayload(encrypted.messageBytes),metadata:{}});
