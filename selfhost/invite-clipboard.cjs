@@ -5,7 +5,7 @@ function validInvite(value,publicOrigin){
 }
 function installInviteClipboard({ipcMain,clipboard,win,trusted,publicOrigin,onDiagnostic=()=>{}}){
  const report=reason=>{try{onDiagnostic({reason});}catch{}};
- ipcMain.handle('v6:copy-invite',(e,value)=>{
+ ipcMain.handle('v6:copy-invite',async(e,value)=>{
   if(win.isDestroyed()||e.sender!==win.webContents){report('sender-rejected');return false;}
   const frame=e.senderFrame,main=win.webContents.mainFrame;
   // Compare the authoritative frame identity, allowing Electron to return a
@@ -13,7 +13,7 @@ function installInviteClipboard({ipcMain,clipboard,win,trusted,publicOrigin,onDi
   if(!frame||!main||(frame!==main&&!(Number.isInteger(frame.routingId)&&Number.isInteger(frame.processId)&&frame.routingId===main.routingId&&frame.processId===main.processId&&frame.parent===null))){report('frame-rejected');return false;}
   if(!trusted(frame.url)){report('origin-rejected');return false;}
   if(!validInvite(value,publicOrigin)){report('invite-rejected');return false;}
-  try{clipboard.writeText(value,'clipboard');report(clipboard.readText?.('clipboard')===value?'write-read-match':'write-completed');return true;}catch{report('write-failed');return false;}
+  try{await clipboard.writeText(value,'clipboard');const result=await clipboard.readText?.('clipboard');report(result===value?'write-read-match':'write-completed');return true;}catch{report('write-failed');return false;}
  });
  win.once('closed',()=>ipcMain.removeHandler('v6:copy-invite'));
 }

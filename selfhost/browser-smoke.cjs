@@ -4,6 +4,7 @@ const {installInviteClipboard}=require('./invite-clipboard.cjs');
 const {createPresence}=require('./presence.cjs');
 const {decodedFrames,decodedAfter}=require('./video-fixture.cjs');
 const path=require('node:path'),fs=require('node:fs'),os=require('node:os'),crypto=require('node:crypto'),assert=require('node:assert/strict');
+const execFileAsync=require('node:util').promisify(require('node:child_process').execFile);
 app.commandLine.appendSwitch('use-fake-device-for-media-stream');
 app.commandLine.appendSwitch('autoplay-policy','no-user-gesture-required');
 app.disableHardwareAcceleration();
@@ -61,13 +62,15 @@ async function copyInvite(w,kind,publicOrigin){
  // Dispatch a real mouse click at the button, rather than a synthetic .click()
  // on a hidden/unfocused dialog. The UI still owns the copy operation.
  const ipcBaseline=inviteIpc.length;await js(w,'window.testInviteSubmit=null;els.modalForm.addEventListener("submit",e=>{window.testInviteSubmit=e.submitter===els.modalSubmit;},{once:true,capture:true});true');
- clipboard.clear('clipboard');
+ await clipboard.clear('clipboard');
  const rect=await js(w,'(()=>{const b=els.modalSubmit.getBoundingClientRect();return {x:Math.floor(b.x+b.width/2),y:Math.floor(b.y+b.height/2)}})()');
  w.webContents.sendInputEvent({type:'mouseDown',button:'left',clickCount:1,...rect});
  w.webContents.sendInputEvent({type:'mouseUp',button:'left',clickCount:1,...rect});
- let copied='';for(let i=0;i<100;i++){copied=clipboard.readText('clipboard');if(copied===link)break;await delay(100);}
+ let copied='';for(let i=0;i<100;i++){const result=await clipboard.readText('clipboard');copied=typeof result==='string'?result:'';if(copied===link)break;await delay(100);}
  if(copied!==link){const status=await js(w,'({bridge:typeof window.kozzyNative?.copyInvite==="function",open:els.modal.open,disabled:els.modalSubmit.disabled,focused:document.hasFocus(),primarySubmit:window.testInviteSubmit,formValid:els.modalForm.checkValidity(),toast:document.querySelector("#toast")?.textContent?.includes("panoya kopyalanamadı")===true})').catch(()=>({unavailable:true}));console.log('V6_INVITE_COPY_FAILURE '+JSON.stringify({kind,status,clipboardNonempty:!!copied,clipboardMatchesTrimmed:copied.trim()===link,ipc:inviteIpc.slice(ipcBaseline)}));}
- assert.ok(copied===link,'actual clipboard copy failed');assert.equal(await js(w,'window.testInviteSubmit'),true,'primary copy button submitted the form');assert.ok(inviteIpc.slice(ipcBaseline).includes('write-read-match'),'native trusted IPC wrote actual clipboard');clipboard.clear('clipboard');
+ assert.ok(copied===link,'actual clipboard copy failed');assert.equal(await js(w,'window.testInviteSubmit'),true,'primary copy button submitted the form');assert.ok(inviteIpc.slice(ipcBaseline).includes('write-read-match'),'native trusted IPC wrote actual clipboard');
+ if(process.platform==='linux'){const osClipboard=await execFileAsync('xclip',['-selection','clipboard','-o'],{timeout:4000});assert.ok(osClipboard.stdout===link,'OS clipboard differs from copied invite');}
+ await clipboard.clear('clipboard');
  await until(w,'!els.modal.open','copied invite dialog closed');
  w.hide();checks.push('actual '+kind+' clipboard copied');return copied;
 }
