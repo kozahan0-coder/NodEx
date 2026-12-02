@@ -28,7 +28,7 @@ jobs:
       - name: Assemble V6 with existing MLS
         run: |
           python selfhost/prepare.py
-          node --test selfhost/tunnel.test.cjs selfhost/external-epoch.test.cjs selfhost/epoch-replay.test.cjs selfhost/join-cursor.test.cjs selfhost/network-policy.test.cjs selfhost/video-policy.test.cjs selfhost/video-fixture.test.cjs selfhost/invite-link.test.cjs selfhost/presence.test.cjs
+          node --test selfhost/tunnel.test.cjs selfhost/external-epoch.test.cjs selfhost/epoch-replay.test.cjs selfhost/join-cursor.test.cjs selfhost/network-policy.test.cjs selfhost/video-policy.test.cjs selfhost/video-fixture.test.cjs selfhost/invite-link.test.cjs selfhost/invite-clipboard.test.cjs selfhost/presence.test.cjs selfhost/removal-confirm.test.cjs
           node --check source/kozzychat-v5.0.0-beta.8/public/app.js
           node --check source/kozzychat-v5.0.0-beta.8/server.js
           node --check selfhost/browser-smoke.cjs

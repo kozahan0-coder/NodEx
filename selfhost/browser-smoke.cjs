@@ -117,10 +117,19 @@ async function run(){
   let heartbeats=0;for(let tick=0;tick<5760;tick++){fakeNow=tick*5000;for(let i=0;i<4;i++){const snapshot=fastPresence.authorized(service.repository,{roomId,deviceId:ids[i],epoch:binding.epoch,hash:binding.hash,sessionId:sessionIds[i],op:'hello'});heartbeats++;if(i===3)assert.equal(snapshot.length,4);}}
   assert.equal(heartbeats,23040);assert.deepEqual(countEvents(),durableBefore,'presence must not consume permanent quota or sequence');
   console.log('V6_FAKE_8H '+JSON.stringify({heartbeats,hours:8,durableBefore,durableAfter:countEvents(),scope:'four verified real MLS device identities, fake monotonic clock, production presence handler and real SQLite repository'}));
-  const postSoak='after-eight-hours-'+crypto.randomBytes(8).toString('hex');
-  await js(alice,'els.chatInput.value='+JSON.stringify(postSoak)+';sendChat({preventDefault(){}})');
-  for(const w of participants.slice(1))await until(w,'els.messages.textContent.includes('+JSON.stringify(postSoak)+')','message after eight fake hours');
-  assert.equal(countEvents().n,durableBefore.n+1);assert.equal(countEvents().seq,durableBefore.seq+1);
+  const offline=participants[3];
+  await until(offline,'state.eventCursor>='+durableBefore.seq,'offline fixture cursor caught up');
+  await js(offline,'stopPolling();true');
+  const postSoak='after-eight-hours-'+crypto.randomBytes(8).toString('hex'),second=postSoak+'-second';
+  for(const message of [postSoak,second]){
+   await js(alice,'els.chatInput.value='+JSON.stringify(message)+';sendChat({preventDefault(){}})');
+   for(const w of participants.slice(1,3))await until(w,'els.messages.textContent.includes('+JSON.stringify(message)+')','message after eight fake hours');
+  }
+  assert.ok(!await js(offline,'els.messages.textContent.includes('+JSON.stringify(postSoak)+')'),'offline client has not polled messages');
+  assert.equal(countEvents().n,durableBefore.n+2);assert.equal(countEvents().seq,durableBefore.seq+2);
+  await js(offline,'startPolling();true');
+  await until(offline,'els.messages.textContent.includes('+JSON.stringify(second)+') && state.eventCursor>='+countEvents().seq,'offline client resumed and advanced durable cursor');
+  assert.ok(await js(offline,'els.messages.textContent.indexOf('+JSON.stringify(postSoak)+')>=0 && els.messages.textContent.indexOf('+JSON.stringify(postSoak)+')<els.messages.textContent.indexOf('+JSON.stringify(second)+')'),'offline messages delivered in order');
   try{
    // Retain the existing guest consent dialogs deliberately: they were opened
    // at earlier MLS epochs. Submitting each must bind to the current room.
@@ -134,6 +143,7 @@ async function run(){
   }
   for(const w of participants)await js(w,'selfHostCall.toggleMic()');
   for(const w of participants)await until(w,"selfHostCall.stats().then(a=>a.filter(s=>Array.from(s.values()).some(r=>r.type==='inbound-rtp'&&r.kind==='audio'&&r.bytesReceived>1000)).length===3)",'three incoming audio routes per participant',45000);
+  const liveHistory=countEvents();
   const before=process.memoryUsage().rss;
   // Measure the entire Electron process tree, not only the main process.
   const metrics=()=>{const rows=app.getAppMetrics();return {processes:rows.length,workingSetKiB:rows.reduce((n,r)=>n+(r.memory?.workingSetSize||0),0),privateKiB:rows.reduce((n,r)=>n+(r.memory?.privateBytes||0),0)};};
@@ -154,6 +164,8 @@ async function run(){
   }
   console.log('V6_SOAK_SUMMARY '+JSON.stringify({elapsedMs:Date.now()-started,samples,initial,final:metrics(),peakWorkingSetKiB:peak,scope:'synthetic local four participant RTP; samples every 10 seconds'}));
   for(const w of participants)await until(w,'selfHostCall?.state().connected===3','four participant soak connection',30000);
+  assert.deepEqual(countEvents(),liveHistory,'real connected four-client heartbeat loop must leave permanent history unchanged');
+  console.log('V6_LIVE_PRESENCE_HISTORY '+JSON.stringify({before:liveHistory,after:countEvents()}));
   // The real owner removal path must still be able to append and finalize a commit.
   const removedId=ids[3];await js(alice,'window.confirm=()=>true;true');
   await js(alice,'removeMember(state.roomStatus.members.find(m=>m.deviceId==='+JSON.stringify(removedId)+'))');
