@@ -1,5 +1,6 @@
 'use strict';
 const {app,BrowserWindow,session}=require('electron');
+const {decodedFrames,decodedAfter}=require('./video-fixture.cjs');
 const path=require('node:path'),fs=require('node:fs'),os=require('node:os'),crypto=require('node:crypto'),assert=require('node:assert/strict');
 app.commandLine.appendSwitch('use-fake-device-for-media-stream');
 app.commandLine.appendSwitch('autoplay-policy','no-user-gesture-required');
@@ -129,13 +130,14 @@ async function run(){
     window.rc4CaptureOptions=options;const draw=()=>{ctx.fillStyle='#182433';ctx.fillRect(0,0,c.width,c.height);ctx.fillStyle='#9fc9f5';ctx.fillRect((n++*17)%c.width,40,300,180);ctx.font='36px sans-serif';ctx.fillText('KozzyChat RC4 '+n,40,280);};draw();
     const timer=setInterval(draw,16),stream=c.captureStream(60),track=stream.getVideoTracks()[0],stop=track.stop.bind(track);track.stop=()=>{clearInterval(timer);stop();};return stream;
    };return true;})()`);
-   const before=await js(bob,"selfHostCall.stats().then(a=>a.flatMap(s=>Array.from(s.values()).filter(r=>r.type==='inbound-rtp'&&r.kind==='video').map(r=>r.framesDecoded||0)).reduce((a,b)=>a+b,0))");
+   const before=await js(bob,decodedFrames);
    await js(alice,'selfHostCall.screen()');
    assert.deepEqual(await js(alice,'window.rc4CaptureOptions.video'),{width:{ideal:width},height:{ideal:height},frameRate:{ideal:60,max:60}});
    const actual=await js(alice,"window.testPeers.find(p=>p.connectionState==='connected').getTransceivers()[1].sender.getParameters().encodings[0]");
    assert.equal(actual.maxFramerate,60);assert.equal(actual.scaleResolutionDownBy,1);
    assert.equal(actual.maxBitrate,await js(alice,'KozzyVideoPolicy.profile(selfHostSettings.profile).bitrate'));
-   await until(bob,"selfHostCall.stats().then(a=>a.flatMap(s=>Array.from(s.values()).filter(r=>r.type==='inbound-rtp'&&r.kind==='video').map(r=>r.framesDecoded||0)).reduce((a,b)=>a+b,0))>"+(before+5),'RC4 actual '+name+' video received',45000);
+   try{await until(bob,decodedAfter(before),'RC4 actual '+name+' video received',45000);}
+   catch(err){const sender=await js(alice,'selfHostCall.stats().then(selfHostReport)').catch(()=>[]),receiver=await js(bob,'selfHostCall.stats().then(selfHostReport)').catch(()=>[]),decoded=await js(bob,decodedFrames).catch(()=>null);console.log('V6_RC4_VIDEO_FAILURE '+JSON.stringify({profile:name,baseline:before,decoded,sender,receiver}));throw err;}
    await delay(12000);
    const measured=await js(bob,"selfHostCall.stats().then(a=>a.flatMap(s=>Array.from(s.values()).filter(r=>r.type==='inbound-rtp'&&r.kind==='video').map(r=>({width:r.frameWidth,height:r.frameHeight,fps:r.framesPerSecond||0,frames:r.framesDecoded||0,bytes:r.bytesReceived||0}))).filter(r=>r.frames>0))");
    const sender=await js(alice,'selfHostCall.stats().then(selfHostReport)');
