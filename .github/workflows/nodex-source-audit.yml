@@ -21,9 +21,9 @@ jobs:
           from pathlib import Path
           root=Path('source/kozzychat-v5.0.0-beta.8')
           for file,terms in {
-            'lib/repository.js':['maxEvents','appendRoomEvent','roomEvents','listRoomEvents','cursor'],
-            'server.js':['ROOM_EVENT_APPEND','ROOM_EVENT','room.events','maxEvents','express.json'],
-            'public/app.js':['function openDeviceInviteModal','function openGroupInviteModal','function pollEvents','function setCursor','function sendChat','function handleLaunchPayload','function requestAccessCode','function openModal','function selfSignal','function selfHostControls','function selfHostStats','function stopSelfHost'],
+            'lib/repository.js':['requireRoomMember(','readRoomEvents(','maxEvents','appendRoomEvent','roomEvents','listRoomEvents','cursor'],
+            'server.js':['function createApplication','return { app','ROOM_EVENT_APPEND','ROOM_EVENT','room.events','maxEvents','express.json','MAX_CLOCK_SKEW_MS','verifyCommandSignature'],
+            'public/app.js':['function presentCopyLink','function boot','self_update','function requestAccessCode','function openDeviceInviteModal','function openGroupInviteModal','function pollEvents','function setCursor','function sendChat','function handleLaunchPayload','function requestAccessCode','function openModal','function selfSignal','function selfHostControls','function selfHostStats','function stopSelfHost'],
           }.items():
             lines=(root/file).read_text().splitlines()
             chosen=set()
