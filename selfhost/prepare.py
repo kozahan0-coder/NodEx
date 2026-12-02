@@ -27,7 +27,7 @@ edit('server.js',[
 ])
 q=chr(96)
 oldlink="const link = "+q+"$"+"{location.origin}$"+"{location.pathname}#quick=$"+"{secret.token}"+q+";"
-newlink="const link = "+q+"$"+"{state.capabilities.publicOrigin||location.origin}/#quick=$"+"{secret.token}"+q+";"
+newlink="const link = selfHostInviteLink('quick',secret.token);"
 edit('public/app.js',[
  ("  state.launchPayload = readLaunchPayload();","  state.launchPayload = readLaunchPayload();\n  const hostCode=location.hostname==='127.0.0.1'&&/^#host=[A-Za-z0-9_-]{43}$/.test(location.hash)?location.hash.slice(6):null;\n  if(hostCode)clearLaunchHash();"),
  ("if (state.launchPayload && activeProfile === ProfileScope.LEGACY && confirm(","if (state.launchPayload && activeProfile === ProfileScope.LEGACY && (state.capabilities.selfHosted || confirm("),
@@ -50,9 +50,11 @@ edit('public/app.js',[
  ("  if (!text || !membershipActive() || state.roomStatus.room.cryptoState !== 'ACTIVE') return;", "  if (!text || !membershipActive() || state.roomStatus.room.cryptoState !== 'ACTIVE') return;\n  if(state.capabilities?.selfHosted&&!await verifyRoomCryptoState(state.roomStatus.room,{force:true}))return;"),
  ("  const merged = await rpc('mls.mergePending', { roomId, eventId });\n  const groupInfoHash = await hashGroupInfo(merged.groupInfoBytes);","  const joinSequence=KozzyJoinCursor.validate(appended,{eventId,roomId,deviceId:state.identity.deviceId,baseEpoch});\n  const merged = await rpc('mls.mergePending', { roomId, eventId });\n  if(Number(merged.epoch)!==baseEpoch+1)throw Error('MLS üyelik dönemi geçersiz.');\n  await KozzyJoinCursor.initialize({sequence:joinSequence,read:()=>rpc('cursor.get',{roomId}),advance:sequence=>setCursor(roomId,sequence)});\n  const groupInfoHash = await hashGroupInfo(merged.groupInfoBytes);"),
  (oldlink,newlink),
+ ("const link="+q+"$"+"{location.origin}$"+"{location.pathname}#enroll=$"+"{secret.token}"+q+";","const link=selfHostInviteLink('enroll',secret.token);"),
+ ("const link = "+q+"$"+"{location.origin}$"+"{location.pathname}#invite=$"+"{encodeSharePayload(payload)}"+q+";","const link = selfHostInviteLink('invite',encodeSharePayload(payload));"),
 ])
 app=root/'public/app.js'
-s=app.read_text(encoding='utf8')+'\n'+Path('selfhost/linux-audio.js').read_text(encoding='utf8')+'\n'+Path('selfhost/noise.js').read_text(encoding='utf8')+'\n'+Path('selfhost/network-policy.js').read_text(encoding='utf8')+'\n'+Path('selfhost/video-policy.js').read_text(encoding='utf8')+'\n'+Path('selfhost/quality.js').read_text(encoding='utf8')+'\n'+Path('selfhost/p2p.js').read_text(encoding='utf8')+'\n'+Path('selfhost/join-cursor.js').read_text(encoding='utf8')+'\n'+Path('selfhost/epoch-replay.js').read_text(encoding='utf8')+'\n'+Path('selfhost/external-epoch.js').read_text(encoding='utf8')+'\n'+Path('selfhost/overlay.js').read_text(encoding='utf8')
+s=app.read_text(encoding='utf8')+'\n'+Path('selfhost/linux-audio.js').read_text(encoding='utf8')+'\n'+Path('selfhost/noise.js').read_text(encoding='utf8')+'\n'+Path('selfhost/network-policy.js').read_text(encoding='utf8')+'\n'+Path('selfhost/video-policy.js').read_text(encoding='utf8')+'\n'+Path('selfhost/quality.js').read_text(encoding='utf8')+'\n'+Path('selfhost/p2p.js').read_text(encoding='utf8')+'\n'+Path('selfhost/join-cursor.js').read_text(encoding='utf8')+'\n'+Path('selfhost/epoch-replay.js').read_text(encoding='utf8')+'\n'+Path('selfhost/external-epoch.js').read_text(encoding='utf8')+'\n'+Path('selfhost/invite-link.js').read_text(encoding='utf8')+'\n'+Path('selfhost/overlay.js').read_text(encoding='utf8')
 app.write_text(s,encoding='utf8')
 desktop=root/'desktop'
 shutil.copyfile('selfhost/system-audio-worklet.js',root/'public/vendor/v6-system-audio.js')
