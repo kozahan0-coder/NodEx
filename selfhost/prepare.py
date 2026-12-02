@@ -67,6 +67,30 @@ async function refreshAudioDevices()""","""  const want={roomId:state.selectedRo
 }
 
 async function refreshAudioDevices()"""),
+ ("""      completed = true;
+      controller.abort();
+      if (modalAbortController === controller) modalAbortController = null;
+      els.modal.close();""","""      completed = true;
+      controller.abort();
+      // A submit may have opened another dialog while awaiting its handler.
+      if (modalAbortController === controller) {
+        modalAbortController = null;
+        els.modal.close();
+      }"""),
+ ("""  els.modal.addEventListener('close', () => {
+    if (!completed && typeof onCancel === 'function') onCancel();
+    controller.abort();
+    if (modalAbortController === controller) modalAbortController = null;
+    els.modalSubmit.disabled = false;
+  }, { once: true, signal: controller.signal });""","""  els.modal.addEventListener('close', () => {
+    // close is queued by the browser. An older dialog's close can arrive
+    // after a new dialog opens (invite -> copy). Do not abort the new form.
+    if (els.modal.open || modalAbortController !== controller) return;
+    if (!completed && typeof onCancel === 'function') onCancel();
+    controller.abort();
+    modalAbortController = null;
+    els.modalSubmit.disabled = false;
+  }, { signal: controller.signal });"""),
  (oldlink,newlink),
  ("onSubmit:async()=>{ await copyText(link); toast('Bağlantı panoya kopyalandı.'); }","onSubmit:async()=>{ await selfHostCopyInvite(link); toast('Bağlantı panoya kopyalandı.'); }"),
  ("const link="+q+"$"+"{location.origin}$"+"{location.pathname}#enroll=$"+"{secret.token}"+q+";","const link=selfHostInviteLink('enroll',secret.token);"),

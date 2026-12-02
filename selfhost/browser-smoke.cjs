@@ -12,7 +12,7 @@ const {createApplication,configFromEnv}=require(path.join(root,'server.js'));
 const dir=fs.mkdtempSync(path.join(os.tmpdir(),'kozzy-v6-fixture-')),code=crypto.randomBytes(32).toString('base64url');
 const config={...configFromEnv(),dbFile:path.join(dir,'room.sqlite'),instanceAccessCode:code,mediaTransportPolicy:'standard',relay:null,livekitApiKey:'',livekitApiSecret:'',selfHostInstance:'b'.repeat(32),publicOrigin:'https://fixture.trycloudflare.com',trustProxy:0,maxGroups:1,maxRoomsPerGroup:1,maxGroupMembers:4};
 const service=createApplication({config}),server=service.app.listen(0,'127.0.0.1');
-const wins=[],checks=[],fixtureNames=new Map(),traces=new Map();let publicTunnel=null,publicStage='before-tunnel',publicExited=false;
+const wins=[],checks=[],fixtureNames=new Map(),traces=new Map(),inviteIpc=[];let publicTunnel=null,publicStage='before-tunnel',publicExited=false;
 const localInviteMode=process.env.KOZZY_LOCAL_INVITE_CLIPBOARD==='1';
 const publicBinary=process.env.KOZZY_PUBLIC_BROWSER||'',meshMode=process.env.KOZZY_MESH4==='1',relayMode=process.env.KOZZY_TEST_RELAY==='1';
 const soakMs=Math.max(60000,Math.min(7200000,Number(process.env.KOZZY_SOAK_MS)||60000));
@@ -30,7 +30,7 @@ async function open(origin,name,hash){
  ses.webRequest.onBeforeRequest({urls:['<all_urls>']},(d,cb)=>cb({cancel:!d.url.startsWith(origin+'/')&&!d.url.startsWith('blob:'+origin+'/')}));
  const nativeHost=(!!publicBinary||localInviteMode)&&name==='host';
  const w=new BrowserWindow({show:false,webPreferences:{session:ses,sandbox:true,contextIsolation:true,nodeIntegration:false,backgroundThrottling:false,...(nativeHost?{preload:path.resolve('selfhost/native-preload.cjs')}:{})}});
- if(nativeHost)installInviteClipboard({ipcMain,clipboard,win:w,trusted:u=>{try{const x=new URL(u);return x.origin===origin&&x.pathname==='/'&&!x.search;}catch{return false;}},publicOrigin:config.publicOrigin,onDiagnostic:d=>console.log('V6_INVITE_IPC '+JSON.stringify(d))});
+ if(nativeHost)installInviteClipboard({ipcMain,clipboard,win:w,trusted:u=>{try{const x=new URL(u);return x.origin===origin&&x.pathname==='/'&&!x.search;}catch{return false;}},publicOrigin:config.publicOrigin,onDiagnostic:d=>{inviteIpc.push(d.reason);console.log('V6_INVITE_IPC '+JSON.stringify(d));}});
  if(nativeHost)w.webContents.on('preload-error',()=>console.log('V6_INVITE_PRELOAD_ERROR'));
  wins.push(w);fixtureNames.set(w,name);const trace=[];traces.set(w,trace);
  if(meshMode){ses.webRequest.onCompleted({urls:['<all_urls>']},d=>{try{const u=new URL(d.url);if(u.pathname.startsWith('/api/')){trace.push({method:d.method,path:u.pathname.replace(/[A-Za-z0-9_-]{20,}/g,'[id]'),status:d.statusCode});if(trace.length>80)trace.shift();}}catch{}});}
@@ -60,13 +60,14 @@ async function copyInvite(w,kind,publicOrigin){
  const bridge=await js(w,'typeof window.kozzyNative?.copyInvite==="function"');assert.ok(bridge,'native invite clipboard bridge missing');
  // Dispatch a real mouse click at the button, rather than a synthetic .click()
  // on a hidden/unfocused dialog. The UI still owns the copy operation.
+ const ipcBaseline=inviteIpc.length;await js(w,'window.testInviteSubmit=null;els.modalForm.addEventListener("submit",e=>{window.testInviteSubmit=e.submitter===els.modalSubmit;},{once:true,capture:true});true');
  clipboard.clear('clipboard');
  const rect=await js(w,'(()=>{const b=els.modalSubmit.getBoundingClientRect();return {x:Math.floor(b.x+b.width/2),y:Math.floor(b.y+b.height/2)}})()');
  w.webContents.sendInputEvent({type:'mouseDown',button:'left',clickCount:1,...rect});
  w.webContents.sendInputEvent({type:'mouseUp',button:'left',clickCount:1,...rect});
  let copied='';for(let i=0;i<100;i++){copied=clipboard.readText('clipboard');if(copied===link)break;await delay(100);}
- if(copied!==link){const status=await js(w,'({bridge:typeof window.kozzyNative?.copyInvite==="function",open:els.modal.open,disabled:els.modalSubmit.disabled,focused:document.hasFocus(),formValid:els.modalForm.checkValidity(),toast:document.querySelector("#toast")?.textContent?.includes("panoya kopyalanamadı")===true})').catch(()=>({unavailable:true}));console.log('V6_INVITE_COPY_FAILURE '+JSON.stringify({kind,status,clipboardNonempty:!!copied}));}
- assert.ok(copied===link,'actual clipboard copy failed');clipboard.clear('clipboard');
+ if(copied!==link){const status=await js(w,'({bridge:typeof window.kozzyNative?.copyInvite==="function",open:els.modal.open,disabled:els.modalSubmit.disabled,focused:document.hasFocus(),primarySubmit:window.testInviteSubmit,formValid:els.modalForm.checkValidity(),toast:document.querySelector("#toast")?.textContent?.includes("panoya kopyalanamadı")===true})').catch(()=>({unavailable:true}));console.log('V6_INVITE_COPY_FAILURE '+JSON.stringify({kind,status,clipboardNonempty:!!copied,clipboardMatchesTrimmed:copied.trim()===link,ipc:inviteIpc.slice(ipcBaseline)}));}
+ assert.ok(copied===link,'actual clipboard copy failed');assert.equal(await js(w,'window.testInviteSubmit'),true,'primary copy button submitted the form');assert.ok(inviteIpc.slice(ipcBaseline).includes('write-read-match'),'native trusted IPC wrote actual clipboard');clipboard.clear('clipboard');
  await until(w,'!els.modal.open','copied invite dialog closed');
  w.hide();checks.push('actual '+kind+' clipboard copied');return copied;
 }
