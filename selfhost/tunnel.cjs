@@ -17,7 +17,7 @@ function classify(line){
  if(/registered tunnel connection/i.test(s))return 'edge-registered';
  if(/failed to (dial|connect)|network is unreachable|connection reset|i\/o timeout|TLS handshake timeout|context deadline exceeded/i.test(s))return 'edge-connectivity';
  if(/certificate.*(invalid|failed)|x509:/i.test(s))return 'certificate';
- if(/unknown flag|permission denied|invalid configuration/i.test(s))return 'configuration';
+ if(/unknown flag|invalid configuration|failed to (read|load).*config|permission denied.*(config|credential)/i.test(s))return 'configuration';
  if(/\bERR\b|\blevel=error\b/i.test(s))return 'other-error';
  return null;
 }
