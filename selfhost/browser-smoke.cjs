@@ -1,5 +1,6 @@
 'use strict';
-const {app,BrowserWindow,session}=require('electron');
+const {app,BrowserWindow,session,clipboard}=require('electron');
+const {createPresence}=require('./presence.cjs');
 const {decodedFrames,decodedAfter}=require('./video-fixture.cjs');
 const path=require('node:path'),fs=require('node:fs'),os=require('node:os'),crypto=require('node:crypto'),assert=require('node:assert/strict');
 app.commandLine.appendSwitch('use-fake-device-for-media-stream');
@@ -23,7 +24,7 @@ async function until(w,expr,label,ms=45000){
 }
 async function open(origin,name,hash){
  const ses=session.fromPartition('v6-test-'+name);
- ses.setPermissionRequestHandler((_w,p,done,d)=>done(p==='media'&&d.mediaTypes?.every(t=>t==='audio')));
+ ses.setPermissionRequestHandler((_w,p,done,d)=>done(p==='clipboard-sanitized-write'||p==='media'&&d.mediaTypes?.every(t=>t==='audio')));
  ses.webRequest.onBeforeRequest({urls:['<all_urls>']},(d,cb)=>cb({cancel:!d.url.startsWith(origin+'/')&&!d.url.startsWith('blob:'+origin+'/')}));
  const w=new BrowserWindow({show:false,webPreferences:{session:ses,sandbox:true,contextIsolation:true,nodeIntegration:false,backgroundThrottling:false}});
  wins.push(w);fixtureNames.set(w,name);const trace=[];traces.set(w,trace);
@@ -34,6 +35,34 @@ async function noExternalIce(w){const options=relayMode?{iceServers:[{urls:'turn
 async function submit(w,name,value){
  await until(w,'!!document.querySelector("input[name='+name+']")','form '+name);
  await js(w,'document.querySelector("input[name='+name+']").value='+JSON.stringify(value)+';document.querySelector("#modal-submit").click();true');
+}
+async function copyInvite(w,kind,publicOrigin){
+ w.show();w.focus();
+ if(kind==='enroll'){
+  await js(w,'els.adminButton.click();true');
+  await until(w,'!els.adminView.classList.contains("hidden")','real administrator panel');
+  await js(w,'document.querySelector("#new-device-invite").click();true');
+ }else{
+  if(await js(w,'!els.adminView.classList.contains("hidden")'))await js(w,'els.chatButton.click();true');
+  await js(w,'document.querySelector("#selfhost-invite").click();true');
+ }
+ await until(w,'!!els.modal.querySelector("[name=hours]")','real '+kind+' invitation form');
+ await js(w,'els.modalSubmit.click();true');
+ await until(w,'!!els.modal.querySelector("[name=shareLink]")','real '+kind+' generated');
+ const link=await js(w,'els.modal.querySelector("[name=shareLink]").value');
+ const url=new URL(link);
+ assert.ok(url.origin===publicOrigin&&url.protocol==='https:'&&url.hash.startsWith('#'+kind+'='),'public invite address mismatch');
+ clipboard.clear();await js(w,'els.modalSubmit.click();true');
+ for(let i=0;i<50&&clipboard.readText()!==link;i++)await delay(100);
+ assert.ok(clipboard.readText()===link,'actual clipboard copy failed');clipboard.clear();
+ await until(w,'!els.modal.open','copied invite dialog closed');
+ w.hide();return url.hash;
+}
+async function rejectedInvite(origin,name,fragment,quick){
+ const w=await open(origin,name,fragment);
+ if(quick)await submit(w,'nickname','Tekrar denemesi');
+ await until(w,'els.connection.textContent==="Başlatılamadı" && /davet|kullanıl|geçersiz|süre/i.test(document.querySelector("#toast")?.textContent||"")','one-use '+name+' rejected',45000);
+ w.destroy();
 }
 async function run(){
  if(!server.listening)await new Promise((r,j)=>{server.once('listening',r);server.once('error',j);});
@@ -47,8 +76,15 @@ async function run(){
  await until(alice,'!!els.modal.querySelector("[name=profile]")','RC1 media settings form');
  await js(alice,'els.modal.querySelector("[name=profile]").value="gaming";els.modalSubmit.click();true');
  await until(alice,'!els.modal.open && selfHostSettings.profile==="gaming"','RC1 media settings saved');
- const invite=await js(alice,"(async()=>{const s=await rpc('invite.secret');await api(ACTION.INSTANCE_QUICK_INVITE_CREATE,{inviteId:await rpc('id.random',{prefix:'qinv'}),tokenHash:s.tokenHash,groupId:state.selectedGroup.id,roomId:state.selectedRoom.id,role:'member',expiresAt:Date.now()+600000});return s.token})()");
- const bob=await open(publicTunnel?.origin||origin,'guest','#quick='+invite);await submit(bob,'nickname','Test misafir');
+ let inviteFragment;
+ if(publicTunnel){
+  const enroll=await copyInvite(alice,'enroll',publicTunnel.origin);
+  const enrolled=await open(publicTunnel.origin,'enrolled',enroll);
+  await until(enrolled,'els.connection.textContent.startsWith("Hazır") && !state.identity.isInstanceAdmin && state.groups.length===0 && !state.launchPayload','device invite registered without group access',75000);
+  await rejectedInvite(publicTunnel.origin,'enroll-reuse',enroll,false);
+  inviteFragment=await copyInvite(alice,'quick',publicTunnel.origin);
+ }else inviteFragment='#quick='+await js(alice,"(async()=>{const s=await rpc('invite.secret');await api(ACTION.INSTANCE_QUICK_INVITE_CREATE,{inviteId:await rpc('id.random',{prefix:'qinv'}),tokenHash:s.tokenHash,groupId:state.selectedGroup.id,roomId:state.selectedRoom.id,role:'member',expiresAt:Date.now()+600000});return s.token})()");
+ const bob=await open(publicTunnel?.origin||origin,'guest',inviteFragment);await submit(bob,'nickname','Test misafir');
  await until(bob,'membershipActive() && state.verifiedCryptoEpoch===1','guest joined MLS without access code',75000);
  await until(alice,'membershipActive() && state.verifiedCryptoEpoch===1','host confirmed guest MLS epoch');
  await noExternalIce(bob);
@@ -69,6 +105,19 @@ async function run(){
    await js(w,'els.chatInput.value='+JSON.stringify(text)+';sendChat({preventDefault(){}})');
    for(const other of participants.filter(x=>x!==w))await until(other,'els.messages.textContent.includes('+JSON.stringify(text)+')','epoch 3 MLS message delivered to '+fixtureNames.get(other));
   }
+  // Fast-forward the exact production presence handler against the real generated SQLite repository,
+  // using the four actual MLS members. No fake durable events or cursor changes are injected.
+  const roomId=await js(alice,'state.selectedRoom.id'),binding=await js(alice,'selfBinding()');
+  const ids=await Promise.all(participants.map(w=>js(w,'state.identity.deviceId'))),sessionIds=ids.map(()=>crypto.randomUUID());
+  const countEvents=()=>service.repository.db.prepare('SELECT COUNT(*) AS n, MAX(sequence) AS seq FROM room_events WHERE room_id=?').get(roomId);
+  const durableBefore=countEvents();let fakeNow=0;const fastPresence=createPresence({clock:()=>fakeNow});
+  let heartbeats=0;for(let tick=0;tick<5760;tick++){fakeNow=tick*5000;for(let i=0;i<4;i++){const snapshot=fastPresence.authorized(service.repository,{roomId,deviceId:ids[i],epoch:binding.epoch,hash:binding.hash,sessionId:sessionIds[i],op:'hello'});heartbeats++;if(i===3)assert.equal(snapshot.length,4);}}
+  assert.equal(heartbeats,23040);assert.deepEqual(countEvents(),durableBefore,'presence must not consume permanent quota or sequence');
+  console.log('V6_FAKE_8H '+JSON.stringify({heartbeats,hours:8,durableBefore,durableAfter:countEvents(),scope:'four verified real MLS device identities, fake monotonic clock, production presence handler and real SQLite repository'}));
+  const postSoak='after-eight-hours-'+crypto.randomBytes(8).toString('hex');
+  await js(alice,'els.chatInput.value='+JSON.stringify(postSoak)+';sendChat({preventDefault(){}})');
+  for(const w of participants.slice(1))await until(w,'els.messages.textContent.includes('+JSON.stringify(postSoak)+')','message after eight fake hours');
+  assert.equal(countEvents().n,durableBefore.n+1);assert.equal(countEvents().seq,durableBefore.seq+1);
   try{
    // Retain the existing guest consent dialogs deliberately: they were opened
    // at earlier MLS epochs. Submitting each must bind to the current room.
@@ -102,6 +151,13 @@ async function run(){
   }
   console.log('V6_SOAK_SUMMARY '+JSON.stringify({elapsedMs:Date.now()-started,samples,initial,final:metrics(),peakWorkingSetKiB:peak,scope:'synthetic local four participant RTP; samples every 10 seconds'}));
   for(const w of participants)await until(w,'selfHostCall?.state().connected===3','four participant soak connection',30000);
+  // The real owner removal path must still be able to append and finalize a commit.
+  const removedId=ids[3];await js(alice,'window.confirm=()=>true;true');
+  await js(alice,'removeMember(state.roomStatus.members.find(m=>m.deviceId==='+JSON.stringify(removedId)+'))');
+  await Promise.all(participants.slice(0,3).map(w=>until(w,'membershipActive() && state.verifiedCryptoEpoch===4','membership change after eight fake hours',75000)));
+  const afterRemoval='after-removal-'+crypto.randomBytes(8).toString('hex');await js(alice,'els.chatInput.value='+JSON.stringify(afterRemoval)+';sendChat({preventDefault(){}})');
+  for(const w of participants.slice(1,3))await until(w,'els.messages.textContent.includes('+JSON.stringify(afterRemoval)+')','post-removal chat delivered');
+  assert.throws(()=>fastPresence.authorized(service.repository,{roomId,deviceId:removedId,epoch:binding.epoch,hash:binding.hash,sessionId:sessionIds[3],op:'hello'}));
   console.log('V6_MESH4_RESULT '+JSON.stringify({pass:true,checks,soakMs,mainRssBefore:before,mainRssAfter:process.memoryUsage().rss,scope:'four local Electron renderers, synthetic microphone; no real hardware or WAN'}));return;
  }
  const message='v6-browser-'+crypto.randomBytes(8).toString('hex');
@@ -110,8 +166,9 @@ async function run(){
  const reply='v6-reply-'+crypto.randomBytes(8).toString('hex');
  await js(bob,'els.chatInput.value='+JSON.stringify(reply)+';sendChat({preventDefault(){}})');
  await until(alice,'els.messages.textContent.includes('+JSON.stringify(reply)+')','guest encrypted reply decrypted');
- if(publicTunnel){assert.equal(await js(bob,'window.isSecureContext'),true);console.log('V6_PUBLIC_BROWSER_RESULT '+JSON.stringify({pass:true,checks,scope:'real HTTPS guest through Quick Tunnel; MLS chat both directions; no cross-network media'}));return;}
+ if(publicTunnel){await rejectedInvite(publicTunnel.origin,'quick-reuse',inviteFragment,true);assert.equal(await js(bob,'window.isSecureContext'),true);console.log('V6_PUBLIC_BROWSER_RESULT '+JSON.stringify({pass:true,checks,scope:'real HTTPS guest through Quick Tunnel; MLS chat both directions; no cross-network media'}));return;}
  // Both explicitly consent to a direct connection. No real STUN/TURN provider.
+ if(!relayMode&&!process.env.KOZZY_VIDEO_MATRIX){await js(alice,'(()=>{const now=Date.now.bind(Date);Date.now=()=>now()+60000;return true})()');await js(bob,'(()=>{const now=Date.now.bind(Date);Date.now=()=>now()-60000;return true})()');}
  await js(alice,'connectSelfHost()');
  await until(alice,'els.modal.open && els.modalTitle.textContent==="Sesli görüşme"','host media consent');
  await js(alice,'els.modalSubmit.click();true');
@@ -158,6 +215,29 @@ async function run(){
  await until(alice,'selfHostCall?.state().micOn===true','push-to-talk press unmutes');
  await js(alice,'selfHostCall.release();true');
  await until(alice,'selfHostCall?.state().micOn===false','push-to-talk release mutes');
+ if(!relayMode){
+  // Capture the raw track for a deterministic hardware-loss event; real RTP/RNNoise remains active.
+  await js(alice,'selfHostCall.togglePtt()');
+  await js(alice,`(()=>{const gum=navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);navigator.mediaDevices.getUserMedia=async opts=>{const stream=await gum(opts);window.testRawMic=stream.getAudioTracks()[0];return stream;};return true;})()`);
+  await js(alice,'selfHostCall.togglePtt()');
+  await until(alice,'selfHostCall.state().ptt && window.testRawMic?.readyState==="live"','microphone reacquired for loss fixture');
+  await js(alice,'selfHostGlobalPtt=true;selfHostPttArmed=true;selfHostNativePtt(true);true');
+  await until(alice,'selfHostCall.state().micOn','F8 test hook unmutes');
+  await js(alice,'window.testRawMic.stop();window.testRawMic.dispatchEvent(new Event("ended"));true');
+  await until(alice,'selfHostCall.state().micLost && !selfHostCall.state().micOn && !selfHostCall.state().ptt && !selfHostGlobalPtt && !els.mic.disabled && els.mediaStatus.textContent.includes("Mikrofon bağlantısı kesildi")','raw microphone loss resets PTT and UI');
+  await until(alice,'window.testPeers.filter(p=>p.connectionState==="connected").every(p=>!p.getTransceivers()[0].sender.track)','lost microphone detached from RTP sender');
+  await js(alice,'selfHostNativePtt(false);window.dispatchEvent(new KeyboardEvent("keyup",{code:"KeyV"}));true');
+  await until(alice,'!selfHostCall.state().micOn','F8/V release cannot revive lost microphone');
+  await js(alice,'selfHostOpenSettings()');await until(alice,'!!els.modal.querySelector("[name=mic]")','real microphone settings');
+  await js(alice,'els.modal.querySelector("[name=mic]").selectedIndex=Math.min(1,els.modal.querySelector("[name=mic]").options.length-1);els.modalSubmit.click();true');
+  await until(alice,'!els.modal.open && !selfHostCall.state().micOn','selecting replacement leaves microphone muted');
+  await js(alice,'els.ptt.click();true');
+  await until(alice,'selfHostCall.state().ptt && !selfHostCall.state().micLost && !selfHostCall.state().micOn','explicit PTT rearm in same call');
+  await js(alice,'window.dispatchEvent(new KeyboardEvent("keydown",{code:"KeyV"}));true');
+  await until(alice,'selfHostCall.state().micOn','window V press restores microphone');
+  await js(alice,'window.dispatchEvent(new KeyboardEvent("keyup",{code:"KeyV"}));true');
+  await until(alice,'!selfHostCall.state().micOn','window V release mutes replacement');
+ }
  // A deterministic animated canvas and synthetic audio exercise the actual screen/system RTP paths.
  await js(alice,`(()=>{navigator.mediaDevices.getDisplayMedia=async()=>{const c=document.createElement('canvas');c.width=1920;c.height=1080;const x=c.getContext('2d');let n=0;const timer=setInterval(()=>{x.fillStyle='rgb('+n++%255+',40,90)';x.fillRect(0,0,c.width,c.height);},16);const stream=c.captureStream(60);const ac=new AudioContext();const osc=ac.createOscillator();const dest=ac.createMediaStreamDestination();osc.connect(dest);osc.start();await ac.resume();stream.addTrack(dest.stream.getAudioTracks()[0]);const stop=stream.getVideoTracks()[0].stop.bind(stream.getVideoTracks()[0]);stream.getVideoTracks()[0].stop=()=>{clearInterval(timer);osc.stop();void ac.close();stop();};return stream;};return true;})()`);
  await js(alice,'selfHostCall.screen()');
@@ -186,5 +266,5 @@ async function run(){
  console.log('V6_BROWSER_RESULT '+JSON.stringify({pass:true,checks,scope:'local two Electron renderers, synthetic microphone and screen/audio, local reconnect, no real tunnel or cross-network media'}));
 }
 function end(code){publicTunnel?.stop();for(const w of wins)if(!w.isDestroyed())w.destroy();server.closeAllConnections();server.close(()=>{try{service.close();fs.rmSync(dir,{recursive:true,force:true});}catch{}app.exit(code);});setTimeout(()=>app.exit(code),3000).unref();}
-const watchdog=setTimeout(()=>{console.error('V6 browser timeout',JSON.stringify(checks));end(1);},Math.max(360000,soakMs+360000));
+const watchdog=setTimeout(()=>{console.error('V6 browser timeout',JSON.stringify(checks));end(1);},Math.max(publicBinary?465000:360000,soakMs+360000));
 app.whenReady().then(run).then(()=>{clearTimeout(watchdog);end(0);}).catch(e=>{clearTimeout(watchdog);console.error('V6 browser integration failed:',String(e.message).replace(/#(?:host|quick)=[A-Za-z0-9_-]+/g,'#[redacted]'),JSON.stringify(checks));end(1);});

@@ -1,7 +1,7 @@
 name: NodEx 6.0.0 Final
 on:
   push:
-    branches: [v6-self-hosted]
+    branches: [v6-self-hosted, fix/nodex-6-stability]
     paths: ['selfhost/**', '.github/workflows/selfhost-v6.yml']
   workflow_dispatch:
     inputs:
@@ -12,7 +12,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: selfhost-v6
+  group: selfhost-v6-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   validation:
@@ -28,7 +28,7 @@ jobs:
       - name: Assemble V6 with existing MLS
         run: |
           python selfhost/prepare.py
-          node --test selfhost/tunnel.test.cjs selfhost/external-epoch.test.cjs selfhost/epoch-replay.test.cjs selfhost/join-cursor.test.cjs selfhost/network-policy.test.cjs selfhost/video-policy.test.cjs selfhost/video-fixture.test.cjs
+          node --test selfhost/tunnel.test.cjs selfhost/external-epoch.test.cjs selfhost/epoch-replay.test.cjs selfhost/join-cursor.test.cjs selfhost/network-policy.test.cjs selfhost/video-policy.test.cjs selfhost/video-fixture.test.cjs selfhost/invite-link.test.cjs selfhost/presence.test.cjs
           node --check source/kozzychat-v5.0.0-beta.8/public/app.js
           node --check source/kozzychat-v5.0.0-beta.8/server.js
           node --check selfhost/browser-smoke.cjs
@@ -127,7 +127,7 @@ jobs:
           curl --fail --location --retry 2 --output "$RUNNER_TEMP/cloudflared" https://github.com/cloudflare/cloudflared/releases/download/2026.11.2/cloudflared-linux-amd64
           echo "56f13335143ec0e22772963290683a84a04114a35ec64cbc794a4d39ff9bb8cf  $RUNNER_TEMP/cloudflared" | sha256sum -c -
           chmod 755 "$RUNNER_TEMP/cloudflared"
-          KOZZY_PUBLIC_BROWSER="$RUNNER_TEMP/cloudflared" timeout 375s xvfb-run -a "$GITHUB_WORKSPACE/source/kozzychat-v5.0.0-beta.8/desktop/node_modules/.bin/electron" "$GITHUB_WORKSPACE/selfhost/browser-smoke.cjs" 2>&1 | tee v6-public-browser.log
+          KOZZY_PUBLIC_BROWSER="$RUNNER_TEMP/cloudflared" timeout 480s xvfb-run -a "$GITHUB_WORKSPACE/source/kozzychat-v5.0.0-beta.8/desktop/node_modules/.bin/electron" "$GITHUB_WORKSPACE/selfhost/browser-smoke.cjs" 2>&1 | tee v6-public-browser.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:
