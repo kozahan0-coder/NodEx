@@ -1,0 +1,54 @@
+name: NodEx installed-startup harness preflight (published baseline)
+on:
+  push:
+    branches: [fix/nodex-6-stability]
+    paths: ['.github/workflows/nodex-installed-harness-preflight.yml']
+permissions:
+  contents: read
+jobs:
+  preflight:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Download known published NodEx baseline
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          mkdir preflight
+          gh release download nodex-v6.0.0 --dir preflight --pattern '*.deb' --pattern '*.exe' --pattern SHA256SUMS.txt
+          cd preflight
+          sha256sum -c SHA256SUMS.txt
+      - name: Exercise installed baseline on Ubuntu
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb xauth xdotool ./preflight/*.deb
+          trap 'sudo apt-get purge -y kozzychat-selfhost' EXIT
+          timeout 600s xvfb-run -a node selfhost/installed-smoke.cjs /usr/bin/kozzychat-selfhost
+      - name: Exercise installed baseline on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $setup=(Get-ChildItem preflight -Filter '*.exe' | Select-Object -First 1).FullName
+          $dest=Join-Path $env:RUNNER_TEMP 'NodEx-baseline-preflight'
+          $p=Start-Process -FilePath $setup -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',('/DIR="' + $dest + '"')) -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw 'Baseline install failed' }
+          try {
+            node selfhost/installed-smoke.cjs (Join-Path $dest 'KozzyChat.exe')
+            if ($LASTEXITCODE -ne 0) { throw 'Baseline normal-startup harness failed' }
+          } finally {
+            $un=Get-ChildItem $dest -Filter 'unins*.exe' | Select-Object -First 1
+            if($un){Start-Process -FilePath $un.FullName -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART') -Wait}
+          }

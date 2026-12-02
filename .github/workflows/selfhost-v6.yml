@@ -1,7 +1,7 @@
 name: NodEx 6.0.0 Final
 on:
   push:
-    branches: [v6-self-hosted]
+    branches: [v6-self-hosted, fix/nodex-6-stability]
     paths: ['selfhost/**', '.github/workflows/selfhost-v6.yml']
   workflow_dispatch:
     inputs:
@@ -12,7 +12,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: selfhost-v6
+  group: selfhost-v6-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   validation:
@@ -28,10 +28,11 @@ jobs:
       - name: Assemble V6 with existing MLS
         run: |
           python selfhost/prepare.py
-          node --test selfhost/tunnel.test.cjs selfhost/external-epoch.test.cjs selfhost/epoch-replay.test.cjs selfhost/join-cursor.test.cjs selfhost/network-policy.test.cjs selfhost/video-policy.test.cjs selfhost/video-fixture.test.cjs
+          node --test selfhost/tunnel.test.cjs selfhost/external-epoch.test.cjs selfhost/epoch-replay.test.cjs selfhost/join-cursor.test.cjs selfhost/network-policy.test.cjs selfhost/video-policy.test.cjs selfhost/video-fixture.test.cjs selfhost/invite-link.test.cjs selfhost/invite-clipboard.test.cjs selfhost/presence.test.cjs selfhost/removal-confirm.test.cjs
           node --check source/kozzychat-v5.0.0-beta.8/public/app.js
           node --check source/kozzychat-v5.0.0-beta.8/server.js
           node --check selfhost/browser-smoke.cjs
+          node --check selfhost/installed-smoke.cjs
           node --check selfhost/host-main.cjs
           node --check selfhost/native-media.cjs
           node --check selfhost/native-preload.cjs
@@ -66,7 +67,7 @@ jobs:
         working-directory: source/kozzychat-v5.0.0-beta.8/desktop
         run: |
           sudo apt-get update
-          sudo apt-get install -y xvfb xauth libgtk-3-0t64 libnss3 libasound2t64 libgbm1
+          sudo apt-get install -y xvfb xauth libgtk-3-0t64 libnss3 libasound2t64 libgbm1 xclip
           npm install --package-lock-only --ignore-scripts --no-audit --no-fund
           npm ci --no-audit --no-fund
           npm audit --audit-level=high
@@ -120,27 +121,68 @@ jobs:
           trap 'kill "$pid" 2>/dev/null || true' EXIT
           sleep 2
           KOZZY_TEST_RELAY=1 timeout 375s xvfb-run -a "$GITHUB_WORKSPACE/source/kozzychat-v5.0.0-beta.8/desktop/node_modules/.bin/electron" "$GITHUB_WORKSPACE/selfhost/browser-smoke.cjs" 2>&1 | tee v6-relay.log
-      - name: Public HTTPS guest and MLS chat
-        if: ${{ !cancelled() && steps.electron_ready.outcome == 'success' }}
-        run: |
-          set -euo pipefail
-          curl --fail --location --retry 2 --output "$RUNNER_TEMP/cloudflared" https://github.com/cloudflare/cloudflared/releases/download/2026.11.2/cloudflared-linux-amd64
-          echo "56f13335143ec0e22772963290683a84a04114a35ec64cbc794a4d39ff9bb8cf  $RUNNER_TEMP/cloudflared" | sha256sum -c -
-          chmod 755 "$RUNNER_TEMP/cloudflared"
-          KOZZY_PUBLIC_BROWSER="$RUNNER_TEMP/cloudflared" timeout 375s xvfb-run -a "$GITHUB_WORKSPACE/source/kozzychat-v5.0.0-beta.8/desktop/node_modules/.bin/electron" "$GITHUB_WORKSPACE/selfhost/browser-smoke.cjs" 2>&1 | tee v6-public-browser.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: v6-browser-log
           path: |
             v6-browser.log
-            v6-public-browser.log
             v6-mesh4.log
             v6-video-matrix.log
             v6-relay.log
           if-no-files-found: warn
+  public-invites:
+    needs: tunnel-probe
+    runs-on: ubuntu-24.04
+    timeout-minutes: 16
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Assemble clean V6 for real public guest acceptance
+        run: |
+          python3 selfhost/prepare.py
+          cd source/kozzychat-v5.0.0-beta.8
+          npm install --package-lock-only --ignore-scripts --save-exact --omit=dev --no-audit --no-fund @sapphi-red/web-noise-suppressor@0.4.0
+          npm audit fix --package-lock-only --ignore-scripts --omit=dev --no-fund --audit-level=moderate
+          npm ci --omit=dev --no-fund --no-audit
+          npm audit --omit=dev --audit-level=moderate
+          mkdir -p public/vendor/v6-noise
+          cp -r node_modules/@sapphi-red/web-noise-suppressor/dist/. public/vendor/v6-noise/
+          cd desktop
+          sudo apt-get update
+          sudo apt-get install -y xvfb xauth libgtk-3-0t64 libnss3 libasound2t64 libgbm1 xclip
+          npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+          npm ci --no-audit --no-fund
+          npm audit --audit-level=high
+          ELECTRON_RUN_AS_NODE=1 ./node_modules/.bin/electron --version
+          sudo chown root:root node_modules/electron/dist/chrome-sandbox
+          sudo chmod 4755 node_modules/electron/dist/chrome-sandbox
+      - name: Real local desktop invitation clipboard preflight
+        run: |
+          set -euo pipefail
+          KOZZY_LOCAL_INVITE_CLIPBOARD=1 timeout 120s xvfb-run -a "$GITHUB_WORKSPACE/source/kozzychat-v5.0.0-beta.8/desktop/node_modules/.bin/electron" "$GITHUB_WORKSPACE/selfhost/browser-smoke.cjs" 2>&1 | tee v6-local-invite.log
+      - name: Public HTTPS guest and MLS chat
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 2 --output "$RUNNER_TEMP/cloudflared" https://github.com/cloudflare/cloudflared/releases/download/2026.11.2/cloudflared-linux-amd64
+          echo "56f13335143ec0e22772963290683a84a04114a35ec64cbc794a4d39ff9bb8cf  $RUNNER_TEMP/cloudflared" | sha256sum -c -
+          chmod 755 "$RUNNER_TEMP/cloudflared"
+          KOZZY_PUBLIC_BROWSER="$RUNNER_TEMP/cloudflared" timeout 480s xvfb-run -a "$GITHUB_WORKSPACE/source/kozzychat-v5.0.0-beta.8/desktop/node_modules/.bin/electron" "$GITHUB_WORKSPACE/selfhost/browser-smoke.cjs" 2>&1 | tee v6-public-browser.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: v6-public-invite-log
+          path: |
+            v6-public-browser.log
+            v6-local-invite.log
+          if-no-files-found: warn
+
   installers:
-    needs: validation
+    needs: [validation, tunnel-probe, public-invites]
     strategy:
       fail-fast: false
       matrix:
@@ -247,7 +289,7 @@ jobs:
         if: runner.os == 'Linux'
         working-directory: source/kozzychat-v5.0.0-beta.8/desktop-dist
         run: |
-          sudo apt-get install -y xvfb xauth ./kozzychat-selfhost_*.deb
+          sudo apt-get install -y xvfb xauth xdotool xclip ./kozzychat-selfhost_*.deb
           dpkg-query -L kozzychat-selfhost | grep -E '(/usr/bin/|/host-runtime/kozzy-ptt$|/chrome-sandbox$)'
           namei -l /usr/bin/kozzychat-selfhost /opt/kozzychat-selfhost/resources/host-runtime/kozzy-ptt
           stat -c '%a %U:%G %n' /usr/bin/kozzychat-selfhost /opt/kozzychat-selfhost/KozzyChat /opt/kozzychat-selfhost/chrome-sandbox /opt/kozzychat-selfhost/resources/host-runtime/kozzy-ptt
@@ -257,6 +299,7 @@ jobs:
           grep -Fx 'Name=NodEx' /usr/share/applications/io.kozzychat.SelfHosted.desktop
           timeout 45s xvfb-run -a /usr/bin/kozzychat-selfhost --verify-install | tee "$RUNNER_TEMP/kozzy-install.log"
           grep -q KOZZY_INSTALL_OK "$RUNNER_TEMP/kozzy-install.log"
+          timeout 600s xvfb-run -a node "$GITHUB_WORKSPACE/selfhost/installed-smoke.cjs" /usr/bin/kozzychat-selfhost
           sudo apt-get purge -y kozzychat-selfhost
           test ! -e /usr/bin/kozzychat-selfhost
           test ! -e /opt/kozzychat-selfhost/KozzyChat
@@ -277,6 +320,8 @@ jobs:
             $p = Start-Process -FilePath $exe -ArgumentList '--verify-install' -PassThru
             if (-not $p.WaitForExit(45000)) { $p.Kill(); throw 'Installed application timed out' }
             if ($p.ExitCode -ne 0) { throw "Installed application failed: $($p.ExitCode)" }
+            node "$env:GITHUB_WORKSPACE/selfhost/installed-smoke.cjs" $exe
+            if ($LASTEXITCODE -ne 0) { throw 'Normal installed startup acceptance failed' }
           } finally {
             $un = Get-ChildItem -Path $dest -Filter 'unins*.exe' | Select-Object -First 1
             if (-not $un) { throw 'Uninstaller missing' }
@@ -310,7 +355,7 @@ jobs:
           timeout 255s node selfhost/tunnel-live.cjs "$RUNNER_TEMP/cloudflared"
 
   publish-nodex:
-    needs: [validation, installers, tunnel-probe]
+    needs: [validation, installers, tunnel-probe, public-invites]
     if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/v6-self-hosted' && startsWith(github.event.head_commit.message, 'NodEx 6.0.0 release:') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15

@@ -1,0 +1,47 @@
+name: NodEx generated source audit
+on:
+  push:
+    branches: [fix/nodex-6-stability]
+    paths: ['.github/workflows/nodex-source-audit.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Generate clean V6 source
+        run: python3 selfhost/prepare.py
+      - name: Inspect generated source anchors (source only, no runtime tokens)
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          root=Path('source/kozzychat-v5.0.0-beta.8')
+          for file,terms in {
+            'lib/repository.js':['setCommitCandidate(','confirmCommit(','finalizeCommit(','requireRoomMember(','readRoomEvents(','maxEvents','appendRoomEvent','roomEvents','listRoomEvents','cursor'],
+            'lib/protocol.js':['MAX_CLOCK_SKEW_MS'],
+            'server.js':['function createApplication','return { app','ROOM_EVENT_APPEND','ROOM_EVENT','room.events','maxEvents','express.json','MAX_CLOCK_SKEW_MS','verifyCommandSignature'],
+            'public/app.js':['function settleProcessedCommit','function presentCopyLink','function copyText','function stopPolling','function startPolling','function eventPollLoop','function boot','self_update','mls.remove','removeMember','REMOVE','state.identity =','initialize().catch','new Worker','function requestAccessCode','function openDeviceInviteModal','function openGroupInviteModal','function pollEvents','function setCursor','function sendChat','function handleLaunchPayload','function requestAccessCode','function openModal','function selfSignal','function selfHostControls','function selfHostStats','function stopSelfHost'],
+          }.items():
+            lines=(root/file).read_text().splitlines()
+            chosen=set()
+            for term in terms:
+              for i,line in enumerate(lines):
+                if term in line:
+                  chosen.update(range(max(0,i-9),min(len(lines),i+(80 if ('function open' in term or 'Commit(' in term or 'function settle' in term) else 22))))
+            print('SOURCE_FILE',file)
+            for i in sorted(chosen):
+              print(f'{i+1}: {lines[i]}')
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: generated-source-audit
+          path: |
+            source/kozzychat-v5.0.0-beta.8/lib/repository.js
+            source/kozzychat-v5.0.0-beta.8/server.js
+            source/kozzychat-v5.0.0-beta.8/public/app.js
+            source/kozzychat-v5.0.0-beta.8/public/index.html
+          if-no-files-found: error

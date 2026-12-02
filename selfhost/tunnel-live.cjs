@@ -6,7 +6,7 @@ const {startTunnelWithRetry}=require('./tunnel.cjs'),{createServer}=require('nod
  let tunnel;
  try{
   await new Promise((r,j)=>{server.once('error',j);server.listen(0,'127.0.0.1',r);});
-  tunnel=await startTunnelWithRetry({binary:process.argv[2],port:server.address().port,instance},{onRetry:(attempt,error)=>console.warn('V6_TUNNEL_RETRY '+JSON.stringify({attempt,error}))});
+  tunnel=await startTunnelWithRetry({binary:process.argv[2],port:server.address().port,instance,onDiagnostic:d=>console.log('V6_TUNNEL_DIAGNOSTIC '+JSON.stringify(d))},{onRetry:(attempt,error)=>console.warn('V6_TUNNEL_RETRY '+JSON.stringify({attempt,error}))});
   const response=await fetch(tunnel.origin+'/probe',{redirect:'error',cache:'no-store',signal:AbortSignal.timeout(10000)});
   assert.equal(response.status,200);assert.equal((await response.json()).nonce,nonce);
   console.log('V6_TUNNEL_RESULT '+JSON.stringify({pass:true,scope:'real public HTTPS Quick Tunnel, temporary random test endpoint; no user data or media'}));

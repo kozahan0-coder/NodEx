@@ -16,7 +16,11 @@ def edit(path, pairs):
   assert s.count(a)==1,(path,a,s.count(a))
   s=s.replace(a,b)
  p.write_text(s,encoding='utf8')
+shutil.copyfile('selfhost/presence.cjs',root/'lib/nodex-presence.cjs')
 edit('server.js',[
+ ("  const roomWaiters = new Map();","  const nodexPresence=require('./lib/nodex-presence.cjs').createPresence();\n  const roomWaiters = new Map();"),
+ ("        const afterSequence = Number(body.afterSequence || 0);","        if(body.presence!==undefined){\n          if(!config.selfHostInstance)throw new AuthorizationError('Presence unavailable');\n          const x=body.presence;if(!x||typeof x!=='object'||!Number.isSafeInteger(x.epoch)||typeof x.hash!=='string'||x.hash.length>128)throw new Error('Invalid presence');\n          return nodexPresence.authorized(repository,{roomId,deviceId:command.deviceId,epoch:x.epoch,hash:x.hash,sessionId:x.sessionId,op:x.op});\n        }\n        const afterSequence = Number(body.afterSequence || 0);"),
+ ("  return { app, repository, config, logger, close: () => {","  return { app, repository, config, logger, nodexPresence, close: () => {"),
  ("const APP_VERSION = '5.0.0-beta.8';","const APP_VERSION = '6.0.0';"),
  ("connectSrc: [\"'self'\", livekitConnectSource(config)],","connectSrc: [\"'self'\"],"),
  ("camera=(self), microphone=(self)","camera=(), microphone=(self), speaker-selection=(self)"),
@@ -27,7 +31,7 @@ edit('server.js',[
 ])
 q=chr(96)
 oldlink="const link = "+q+"$"+"{location.origin}$"+"{location.pathname}#quick=$"+"{secret.token}"+q+";"
-newlink="const link = "+q+"$"+"{state.capabilities.publicOrigin||location.origin}/#quick=$"+"{secret.token}"+q+";"
+newlink="const link = selfHostInviteLink('quick',secret.token);"
 edit('public/app.js',[
  ("  state.launchPayload = readLaunchPayload();","  state.launchPayload = readLaunchPayload();\n  const hostCode=location.hostname==='127.0.0.1'&&/^#host=[A-Za-z0-9_-]{43}$/.test(location.hash)?location.hash.slice(6):null;\n  if(hostCode)clearLaunchHash();"),
  ("if (state.launchPayload && activeProfile === ProfileScope.LEGACY && confirm(","if (state.launchPayload && activeProfile === ProfileScope.LEGACY && (state.capabilities.selfHosted || confirm("),
@@ -49,14 +53,55 @@ edit('public/app.js',[
  ("  if (membershipActive() && state.roomStatus.room.cryptoState === 'ACTIVE') await verifyRoomCryptoState(state.roomStatus.room);", "  if (membershipActive() && state.roomStatus.room.cryptoState === 'ACTIVE') {const verified=await verifyRoomCryptoState(state.roomStatus.room,{allowBehind:true});els.chatInput.disabled=!verified;els.chatForm.querySelector('button').disabled=!verified;if(!verified)els.joinRoom.disabled=true;}"),
  ("  if (!text || !membershipActive() || state.roomStatus.room.cryptoState !== 'ACTIVE') return;", "  if (!text || !membershipActive() || state.roomStatus.room.cryptoState !== 'ACTIVE') return;\n  if(state.capabilities?.selfHosted&&!await verifyRoomCryptoState(state.roomStatus.room,{force:true}))return;"),
  ("  const merged = await rpc('mls.mergePending', { roomId, eventId });\n  const groupInfoHash = await hashGroupInfo(merged.groupInfoBytes);","  const joinSequence=KozzyJoinCursor.validate(appended,{eventId,roomId,deviceId:state.identity.deviceId,baseEpoch});\n  const merged = await rpc('mls.mergePending', { roomId, eventId });\n  if(Number(merged.epoch)!==baseEpoch+1)throw Error('MLS üyelik dönemi geçersiz.');\n  await KozzyJoinCursor.initialize({sequence:joinSequence,read:()=>rpc('cursor.get',{roomId}),advance:sequence=>setCursor(roomId,sequence)});\n  const groupInfoHash = await hashGroupInfo(merged.groupInfoBytes);"),
+ ("""  await api(ACTION.ROOM_COMMIT_CANDIDATE, { roomId:state.selectedRoom.id, envelopeId:eventId, epoch:Number(merged.epoch), groupInfo:merged.groupInfoBytes, groupInfoHash });
+  await api(ACTION.ROOM_COMMIT_CONFIRM, { roomId:state.selectedRoom.id, envelopeId:eventId, epoch:Number(merged.epoch), groupInfoHash });
+  await rpc('outbox.ack', { id:eventId });
+  await refreshRoom();
+}
+
+async function refreshAudioDevices()""","""  const want={roomId:state.selectedRoom.id,envelopeId:eventId,epoch:Number(merged.epoch),groupInfoHash,targetDeviceId:member.deviceId};
+  const candidate=await api(ACTION.ROOM_COMMIT_CANDIDATE,{roomId:want.roomId,envelopeId:eventId,epoch:want.epoch,groupInfo:merged.groupInfoBytes,groupInfoHash});
+  await NodExRemoval.complete(candidate,want,{confirm:()=>api(ACTION.ROOM_COMMIT_CONFIRM,{roomId:want.roomId,envelopeId:eventId,epoch:want.epoch,groupInfoHash}),readStatus:()=>api(ACTION.ROOM_STATUS,{roomId:want.roomId})});
+  await rpc('outbox.ack', { id:eventId });
+  await refreshRoom();
+}
+
+async function refreshAudioDevices()"""),
+ ("""      completed = true;
+      controller.abort();
+      if (modalAbortController === controller) modalAbortController = null;
+      els.modal.close();""","""      completed = true;
+      controller.abort();
+      // A submit may have opened another dialog while awaiting its handler.
+      if (modalAbortController === controller) {
+        modalAbortController = null;
+        els.modal.close();
+      }"""),
+ ("""  els.modal.addEventListener('close', () => {
+    if (!completed && typeof onCancel === 'function') onCancel();
+    controller.abort();
+    if (modalAbortController === controller) modalAbortController = null;
+    els.modalSubmit.disabled = false;
+  }, { once: true, signal: controller.signal });""","""  els.modal.addEventListener('close', () => {
+    // close is queued by the browser. An older dialog's close can arrive
+    // after a new dialog opens (invite -> copy). Do not abort the new form.
+    if (els.modal.open || modalAbortController !== controller) return;
+    if (!completed && typeof onCancel === 'function') onCancel();
+    controller.abort();
+    modalAbortController = null;
+    els.modalSubmit.disabled = false;
+  }, { signal: controller.signal });"""),
  (oldlink,newlink),
+ ("onSubmit:async()=>{ await copyText(link); toast('Bağlantı panoya kopyalandı.'); }","onSubmit:async()=>{ await selfHostCopyInvite(link); toast('Bağlantı panoya kopyalandı.'); }"),
+ ("const link="+q+"$"+"{location.origin}$"+"{location.pathname}#enroll=$"+"{secret.token}"+q+";","const link=selfHostInviteLink('enroll',secret.token);"),
+ ("const link = "+q+"$"+"{location.origin}$"+"{location.pathname}#invite=$"+"{encodeSharePayload(payload)}"+q+";","const link = selfHostInviteLink('invite',encodeSharePayload(payload));"),
 ])
 app=root/'public/app.js'
-s=app.read_text(encoding='utf8')+'\n'+Path('selfhost/linux-audio.js').read_text(encoding='utf8')+'\n'+Path('selfhost/noise.js').read_text(encoding='utf8')+'\n'+Path('selfhost/network-policy.js').read_text(encoding='utf8')+'\n'+Path('selfhost/video-policy.js').read_text(encoding='utf8')+'\n'+Path('selfhost/quality.js').read_text(encoding='utf8')+'\n'+Path('selfhost/p2p.js').read_text(encoding='utf8')+'\n'+Path('selfhost/join-cursor.js').read_text(encoding='utf8')+'\n'+Path('selfhost/epoch-replay.js').read_text(encoding='utf8')+'\n'+Path('selfhost/external-epoch.js').read_text(encoding='utf8')+'\n'+Path('selfhost/overlay.js').read_text(encoding='utf8')
+s=app.read_text(encoding='utf8')+'\n'+Path('selfhost/linux-audio.js').read_text(encoding='utf8')+'\n'+Path('selfhost/noise.js').read_text(encoding='utf8')+'\n'+Path('selfhost/network-policy.js').read_text(encoding='utf8')+'\n'+Path('selfhost/video-policy.js').read_text(encoding='utf8')+'\n'+Path('selfhost/quality.js').read_text(encoding='utf8')+'\n'+Path('selfhost/p2p.js').read_text(encoding='utf8')+'\n'+Path('selfhost/join-cursor.js').read_text(encoding='utf8')+'\n'+Path('selfhost/epoch-replay.js').read_text(encoding='utf8')+'\n'+Path('selfhost/external-epoch.js').read_text(encoding='utf8')+'\n'+Path('selfhost/removal-confirm.js').read_text(encoding='utf8')+'\n'+Path('selfhost/invite-link.js').read_text(encoding='utf8')+'\n'+Path('selfhost/overlay.js').read_text(encoding='utf8')
 app.write_text(s,encoding='utf8')
 desktop=root/'desktop'
 shutil.copyfile('selfhost/system-audio-worklet.js',root/'public/vendor/v6-system-audio.js')
-for f in ('host-main.cjs','tunnel.cjs','native-preload.cjs','native-media.cjs'):shutil.copyfile(Path('selfhost')/f,desktop/f)
+for f in ('host-main.cjs','tunnel.cjs','native-preload.cjs','native-media.cjs','invite-clipboard.cjs'):shutil.copyfile(Path('selfhost')/f,desktop/f)
 pkg=desktop/'package.json';data=json.loads(pkg.read_text());data.update(name='kozzychat-selfhost',productName='NodEx',version='6.0.0',main='host-main.cjs');pkg.write_text(json.dumps(data,indent=2))
 shutil.copyfile('selfhost/build-deb.sh',desktop/'build-deb.sh')
 p=desktop/'windows-installer.iss';s=p.read_text().replace('AppId=KozzyChat.Desktop','AppId=KozzyChat.SelfHosted').replace('AppName=KozzyChat\n','AppName=NodEx\n').replace('AppVersion=5.0.0-beta.8','AppVersion=6.0.0').replace('Programs\\KozzyChat','Programs\\KozzyChat-SelfHosted').replace('DefaultGroupName=KozzyChat','DefaultGroupName=NodEx').replace('kozzychat-5.0.0-beta.8-win-x64-setup','NodEx-6.0.0-Windows-x64-setup');p.write_text(s)
@@ -73,3 +118,6 @@ s=re.sub(r'(?m)^(AppPublisher=)KozzyChat$',r'\g<1>NodEx',s)
 s=re.sub(r'(?m)^(Name:\s*"[^"\r\n]*)KozzyChat(?=[^"\r\n]*";)',r'\g<1>NodEx',s)
 p.write_text(s,encoding='utf8')
 assert 'AppName=NodEx' in s and 'AppId=KozzyChat.SelfHosted' in s
+
+# A visible, named input is required for keyboard/screen-reader use and native CI UI automation.
+edit('public/index.html',[("<input id=\"chat-input\" maxlength=", "<input id=\"chat-input\" aria-label=\"Mesaj yaz\" maxlength=")])
