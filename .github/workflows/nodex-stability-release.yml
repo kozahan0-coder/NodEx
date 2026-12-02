@@ -5,6 +5,7 @@ on:
     paths: ['.github/workflows/nodex-stability-release.yml']
 permissions:
   actions: read
+  pull-requests: read
   contents: write
 concurrency:
   group: nodex-6-stability-publication
