@@ -10,3 +10,5 @@
  return Object.freeze({link});
 });
 function selfHostInviteLink(kind,token){return NodExInvite.link({selfHosted:state.capabilities?.selfHosted,publicOrigin:state.capabilities?.publicOrigin,origin:location.origin,pathname:location.pathname},kind,token);}
+
+async function selfHostCopyInvite(link){if(state.capabilities?.selfHosted&&window.kozzyNative?.copyInvite){if(!await window.kozzyNative.copyInvite(link))throw Error('Davet panoya kopyalanamadı.');return;}await copyText(link);}

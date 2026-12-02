@@ -54,6 +54,7 @@ edit('public/app.js',[
  ("  if (!text || !membershipActive() || state.roomStatus.room.cryptoState !== 'ACTIVE') return;", "  if (!text || !membershipActive() || state.roomStatus.room.cryptoState !== 'ACTIVE') return;\n  if(state.capabilities?.selfHosted&&!await verifyRoomCryptoState(state.roomStatus.room,{force:true}))return;"),
  ("  const merged = await rpc('mls.mergePending', { roomId, eventId });\n  const groupInfoHash = await hashGroupInfo(merged.groupInfoBytes);","  const joinSequence=KozzyJoinCursor.validate(appended,{eventId,roomId,deviceId:state.identity.deviceId,baseEpoch});\n  const merged = await rpc('mls.mergePending', { roomId, eventId });\n  if(Number(merged.epoch)!==baseEpoch+1)throw Error('MLS üyelik dönemi geçersiz.');\n  await KozzyJoinCursor.initialize({sequence:joinSequence,read:()=>rpc('cursor.get',{roomId}),advance:sequence=>setCursor(roomId,sequence)});\n  const groupInfoHash = await hashGroupInfo(merged.groupInfoBytes);"),
  (oldlink,newlink),
+ ("onSubmit:async()=>{ await copyText(link); toast('Bağlantı panoya kopyalandı.'); }","onSubmit:async()=>{ await selfHostCopyInvite(link); toast('Bağlantı panoya kopyalandı.'); }"),
  ("const link="+q+"$"+"{location.origin}$"+"{location.pathname}#enroll=$"+"{secret.token}"+q+";","const link=selfHostInviteLink('enroll',secret.token);"),
  ("const link = "+q+"$"+"{location.origin}$"+"{location.pathname}#invite=$"+"{encodeSharePayload(payload)}"+q+";","const link = selfHostInviteLink('invite',encodeSharePayload(payload));"),
 ])
@@ -62,7 +63,7 @@ s=app.read_text(encoding='utf8')+'\n'+Path('selfhost/linux-audio.js').read_text(
 app.write_text(s,encoding='utf8')
 desktop=root/'desktop'
 shutil.copyfile('selfhost/system-audio-worklet.js',root/'public/vendor/v6-system-audio.js')
-for f in ('host-main.cjs','tunnel.cjs','native-preload.cjs','native-media.cjs'):shutil.copyfile(Path('selfhost')/f,desktop/f)
+for f in ('host-main.cjs','tunnel.cjs','native-preload.cjs','native-media.cjs','invite-clipboard.cjs'):shutil.copyfile(Path('selfhost')/f,desktop/f)
 pkg=desktop/'package.json';data=json.loads(pkg.read_text());data.update(name='kozzychat-selfhost',productName='NodEx',version='6.0.0',main='host-main.cjs');pkg.write_text(json.dumps(data,indent=2))
 shutil.copyfile('selfhost/build-deb.sh',desktop/'build-deb.sh')
 p=desktop/'windows-installer.iss';s=p.read_text().replace('AppId=KozzyChat.Desktop','AppId=KozzyChat.SelfHosted').replace('AppName=KozzyChat\n','AppName=NodEx\n').replace('AppVersion=5.0.0-beta.8','AppVersion=6.0.0').replace('Programs\\KozzyChat','Programs\\KozzyChat-SelfHosted').replace('DefaultGroupName=KozzyChat','DefaultGroupName=NodEx').replace('kozzychat-5.0.0-beta.8-win-x64-setup','NodEx-6.0.0-Windows-x64-setup');p.write_text(s)

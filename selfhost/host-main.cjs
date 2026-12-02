@@ -1,8 +1,9 @@
 'use strict';
-const {app,BrowserWindow,dialog,session,desktopCapturer,Menu,ipcMain}=require('electron');
+const {app,BrowserWindow,dialog,session,desktopCapturer,Menu,ipcMain,clipboard}=require('electron');
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const {startTunnelWithRetry}=require('./tunnel.cjs');
 const {installNativeMedia}=require('./native-media.cjs');
+const {installInviteClipboard}=require('./invite-clipboard.cjs');
 app.setName('NodEx');
 const userData=path.join(app.getPath('appData'),'KozzyChat-SelfHosted');fs.mkdirSync(userData,{recursive:true,mode:0o700});app.setPath('userData',userData);
 let win,server,service,tunnel,stopNative,closing=false;
@@ -31,8 +32,8 @@ async function start(){
  const ses=session.fromPartition('kozzy-host-'+instance);
  const trusted=url=>{try{const u=new URL(url);return u.origin===origin&&u.pathname==='/'&&!u.search;}catch{return false;}};
  const own=(wc,d)=>win&&!win.isDestroyed()&&wc===win.webContents&&d?.isMainFrame===true&&trusted(d.requestingUrl||origin);
- ses.setPermissionCheckHandler((wc,p,o,d)=>!!own(wc,d)&&((p==='media'&&d.mediaType==='audio')||p==='display-capture'||p==='speaker-selection'||p==='clipboard-sanitized-write'));
- ses.setPermissionRequestHandler((wc,p,cb,d)=>cb(!!own(wc,d)&&(p==='display-capture'||p==='speaker-selection'||p==='clipboard-sanitized-write'||p==='media'&&d.mediaTypes?.length===1&&d.mediaTypes[0]==='audio')));
+ ses.setPermissionCheckHandler((wc,p,o,d)=>!!own(wc,d)&&((p==='media'&&d.mediaType==='audio')||p==='display-capture'||p==='speaker-selection'));
+ ses.setPermissionRequestHandler((wc,p,cb,d)=>cb(!!own(wc,d)&&(p==='display-capture'||p==='speaker-selection'||p==='media'&&d.mediaTypes?.length===1&&d.mediaTypes[0]==='audio')));
  ses.setDisplayMediaRequestHandler(async(r,cb)=>{
   try{
    const valid=()=>win&&!win.isDestroyed()&&r.frame===win.webContents.mainFrame&&trusted(r.securityOrigin)&&r.userGesture&&r.videoRequested;
@@ -50,6 +51,7 @@ async function start(){
  ses.on('will-download',e=>e.preventDefault());
  win=new BrowserWindow({width:1250,height:820,minWidth:800,minHeight:600,title:'NodEx 6.0',webPreferences:{session:ses,preload:path.join(__dirname,'native-preload.cjs'),sandbox:true,contextIsolation:true,nodeIntegration:false,webSecurity:true,devTools:false,backgroundThrottling:false}});
  stopNative=installNativeMedia({ipcMain,dialog,win,runtime,trusted});
+ installInviteClipboard({ipcMain,clipboard,win,trusted,publicOrigin:tunnel.origin});
  win.webContents.setWindowOpenHandler(()=>({action:'deny'}));
  win.webContents.on('will-navigate',(e,u)=>{if(!trusted(u))e.preventDefault();});
  win.webContents.on('will-redirect',e=>e.preventDefault());

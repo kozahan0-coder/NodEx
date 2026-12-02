@@ -1,5 +1,6 @@
 'use strict';
-const {app,BrowserWindow,session,clipboard}=require('electron');
+const {app,BrowserWindow,session,clipboard,ipcMain}=require('electron');
+const {installInviteClipboard}=require('./invite-clipboard.cjs');
 const {createPresence}=require('./presence.cjs');
 const {decodedFrames,decodedAfter}=require('./video-fixture.cjs');
 const path=require('node:path'),fs=require('node:fs'),os=require('node:os'),crypto=require('node:crypto'),assert=require('node:assert/strict');
@@ -26,7 +27,9 @@ async function open(origin,name,hash){
  const ses=session.fromPartition('v6-test-'+name);
  ses.setPermissionRequestHandler((_w,p,done,d)=>done(p==='clipboard-sanitized-write'||p==='media'&&d.mediaTypes?.every(t=>t==='audio')));
  ses.webRequest.onBeforeRequest({urls:['<all_urls>']},(d,cb)=>cb({cancel:!d.url.startsWith(origin+'/')&&!d.url.startsWith('blob:'+origin+'/')}));
- const w=new BrowserWindow({show:false,webPreferences:{session:ses,sandbox:true,contextIsolation:true,nodeIntegration:false,backgroundThrottling:false}});
+ const nativeHost=!!publicBinary&&name==='host';
+ const w=new BrowserWindow({show:false,webPreferences:{session:ses,sandbox:true,contextIsolation:true,nodeIntegration:false,backgroundThrottling:false,...(nativeHost?{preload:path.resolve('selfhost/native-preload.cjs')}:{})}});
+ if(nativeHost)installInviteClipboard({ipcMain,clipboard,win:w,trusted:u=>{try{const x=new URL(u);return x.origin===origin&&x.pathname==='/'&&!x.search;}catch{return false;}},publicOrigin:config.publicOrigin});
  wins.push(w);fixtureNames.set(w,name);const trace=[];traces.set(w,trace);
  if(meshMode){ses.webRequest.onCompleted({urls:['<all_urls>']},d=>{try{const u=new URL(d.url);if(u.pathname.startsWith('/api/')){trace.push({method:d.method,path:u.pathname.replace(/[A-Za-z0-9_-]{20,}/g,'[id]'),status:d.statusCode});if(trace.length>80)trace.shift();}}catch{}});}
  await w.loadURL(origin+'/'+hash);await until(w,'document.title.includes("NodEx")','NodEx browser branding');return w;
